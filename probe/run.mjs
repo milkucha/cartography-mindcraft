@@ -41,6 +41,9 @@ const MINDSERVER_PORT = Number(arg('mindserver-port', '8081'));
 const AGENTS = arg('agents', 'all');
 
 const world = JSON.parse(readFileSync(path.join(here, 'world.json'), 'utf8'));
+if (!existsSync(path.join(MINDCRAFT, 'keys.json')) && !process.env.DEEPSEEK_API_KEY) {
+    throw new Error(`no keys.json in ${MINDCRAFT} and no DEEPSEEK_API_KEY in the environment`);
+}
 const date = new Date().toISOString().slice(0, 10);
 const resultsDir = path.join(here, 'results', `${date}-${BUILD}`);
 const tmpDir = path.join(here, 'tmp');

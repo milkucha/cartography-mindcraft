@@ -37,9 +37,9 @@ Mindcraft CE is the experimental fork of Mindcraft, featuring unique implementat
 ## Topography layer (this fork)
 
 This fork adds a map that Mindcraft builds from the chunks it loads, and uses it to answer terrain
-questions and to navigate far targets. It needs **no server mod and no access to the world save**:
-the bot forwards loaded chunks to a small local service, and the service does all scanning and
-storage. A save or the Fabric plugin can still be used as an optional feed.
+questions (and, experimentally, to route far targets). It needs **no server mod and no access to the
+world save**: the bot forwards loaded chunks to a small local service, and the service does all
+scanning and storage. A save or the Fabric plugin can still be used as an optional feed.
 
 **Install (three steps)**
 

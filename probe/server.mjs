@@ -124,6 +124,10 @@ export class TestServer {
         const done = new Promise(resolve => this.child.once('exit', resolve));
         const timer = new Promise(resolve => setTimeout(resolve, timeoutMs));
         await Promise.race([done, timer]);
+        if (!this.exited) {
+            try { this.child.kill(); } catch { /* ignore */ }
+            await new Promise(resolve => setTimeout(resolve, 2000));
+        }
     }
 }
 
