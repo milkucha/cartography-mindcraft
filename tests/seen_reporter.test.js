@@ -159,6 +159,14 @@ test('heartbeat rescans real columns so pre-attach / missed chunks are not left 
     seen.stop();
 });
 
+test('string chunk coords from world.getColumns are coerced', async () => {
+    const { seen, bot } = makeReporter();
+    bot.world.getColumns = () => [{ chunkX: '4', chunkZ: '5' }];
+    await seen._heartbeat();
+    assert.deepEqual(seen.loadedKeys(), ['4,5']);
+    seen.stop();
+});
+
 test('disabled when topography_seen_only is false; clears the queue', async () => {
     const { seen, posts, handlers, agent } = makeReporter();
     handlers.chunkColumnLoad(at(1, 1));

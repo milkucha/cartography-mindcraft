@@ -170,11 +170,17 @@ async function waitForAgent(controller, agentName, mc, timeoutMs = 120000) {
     server.command(`tp Probe ${world.spawn.x + 2} ${world.spawn.y} ${world.spawn.z}`);
     await settle(3000);
     if (agentName === 'Topo') {
-        // Routing refuses a start chunk the agent has not seen yet, so wait for the ledger.
+        // Routing refuses a start chunk the agent has not seen yet, so wait for the ledger
+        // and for the feed to store the spawn chunk before asking anything.
         await waitFor(async () => {
             const stats = await httpJson(`http://127.0.0.1:${SERVICE_PORT}/seen_stats?agent=${agentName}`).catch(() => null);
             return (stats?.body?.chunks ?? 0) > 0;
         }, 30000, 'seen ledger');
+        const cx = Math.floor(world.spawn.x / 16), cz = Math.floor(world.spawn.z / 16);
+        await waitFor(async () => {
+            const chunk = await httpJson(`http://127.0.0.1:${SERVICE_PORT}/chunk?cx=${cx}&cz=${cz}`).catch(() => null);
+            return chunk?.status === 200;
+        }, 30000, 'spawn chunk in the feed');
         await settle(2000);
     }
 }
