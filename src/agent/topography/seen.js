@@ -99,7 +99,7 @@ export class SeenReporter {
         const dimension = this.dimension();
         for (const dim of this.loaded.keys()) this.loaded.set(dim, new Set());
         const set = new Set();
-        for (const c of columns) if (Number.isFinite(c?.chunkX) && Number.isFinite(c?.chunkZ)) set.add(`${c.chunkX},${c.chunkZ}`);
+        for (const c of columns) if (Number.isFinite(Number(c?.chunkX)) && Number.isFinite(Number(c?.chunkZ))) set.add(`${Number(c.chunkX)},${Number(c.chunkZ)}`);
         this.loaded.set(dimension, set);
         this.resyncAll = true;
         this._schedule();
@@ -152,7 +152,7 @@ export class SeenReporter {
         // chunks already loaded before we attached
         Promise.resolve().then(async () => {
             const columns = await Promise.resolve(bot.world?.getColumns?.());
-            for (const c of columns ?? []) this.addChunk(c.chunkX, c.chunkZ);
+            for (const c of columns ?? []) this.addChunk(Number(c.chunkX), Number(c.chunkZ));
         }).catch(() => {});
     }
 
