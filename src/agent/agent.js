@@ -18,7 +18,7 @@ import { Task } from './tasks/tasks.js';
 import { speak } from './speak.js';
 import { log, validateNameFormat, handleDisconnection } from './connection_handler.js';
 import { pushPositionIfMoved } from './topography/service.js';
-import { SeenReporter } from './topography/seen.js';
+import { Feed } from './topography/feed.js';
 
 export class Agent {
     async start(load_mem=false, init_message=null, count_id=0) {
@@ -66,9 +66,10 @@ export class Agent {
 
         console.log(this.name, 'logging into minecraft...');
         this.bot = initBot(this.name);
-        // Seen ledger is attached directly on develop (no memory subsystem to hang it on).
-        this.seen = new SeenReporter(this);
-        try { this.seen.attach(this.bot); } catch (e) { console.warn('[topography] seen reporter:', e?.message || e); }
+        // The feed owns the chunk events and the seen ledger (see topography/feed.js).
+        this.feed = new Feed(this);
+        this.seen = this.feed.seen;
+        try { this.feed.attach(this.bot); } catch (e) { console.warn('[topography] chunk feed:', e?.message || e); }
         
         // Connection Handler
         const onDisconnect = (event, reason) => {

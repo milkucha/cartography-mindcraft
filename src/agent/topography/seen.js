@@ -105,21 +105,23 @@ export class SeenReporter {
         this._schedule();
     }
 
-    attach(bot) {
+    attach(bot, { chunkEvents = true } = {}) {
         this.stop();
         this.bot = bot;
         // a reconnect gives a new bot: whatever the old one had loaded is gone
         for (const dim of this.loaded.keys()) this.loaded.set(dim, new Set());
         this.pending.clear();
         this.resyncAll = true;
-        bot.on('chunkColumnLoad', (point) => {
-            if (this.bot !== bot) return; // stale bot after a reconnect
-            try { this.addChunk(Math.floor(point.x / 16), Math.floor(point.z / 16)); } catch { /* never throw */ }
-        });
-        bot.on('chunkColumnUnload', (point) => {
-            if (this.bot !== bot) return;
-            try { this.removeChunk(Math.floor(point.x / 16), Math.floor(point.z / 16)); } catch { /* never throw */ }
-        });
+        if (chunkEvents) {
+            bot.on('chunkColumnLoad', (point) => {
+                if (this.bot !== bot) return; // stale bot after a reconnect
+                try { this.addChunk(Math.floor(point.x / 16), Math.floor(point.z / 16)); } catch { /* never throw */ }
+            });
+            bot.on('chunkColumnUnload', (point) => {
+                if (this.bot !== bot) return;
+                try { this.removeChunk(Math.floor(point.x / 16), Math.floor(point.z / 16)); } catch { /* never throw */ }
+            });
+        }
         // death / respawn / dimension change: the loaded set may have been rebuilt without unload events
         bot.on('respawn', () => {
             if (this.bot !== bot) return;
