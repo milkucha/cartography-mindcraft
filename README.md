@@ -34,6 +34,53 @@ Mindcraft CE is the experimental fork of Mindcraft, featuring unique implementat
 > [!Warning]
 > Some of the new features may not work right, proceed at your own risk. If you encounter problems, consider contributing by submitting a pull request to the corresponding branch.
 
+## Topography layer (this fork)
+
+This fork adds a map that Mindcraft builds from the chunks it loads, and uses it to answer terrain
+questions and to navigate far targets. It needs **no server mod and no access to the world save**:
+the bot forwards loaded chunks to a small local service, and the service does all scanning and
+storage. A save or the Fabric plugin can still be used as an optional feed.
+
+**Install (three steps)**
+
+1. Start the service (Python 3.10+, standard library only):
+   ```powershell
+   cd topography-service
+   python main.py --name my-world          # maps/my-world.db, no save needed
+   # or: python main.py --world "C:\server\world"   (save feed; plugin optional)
+   ```
+2. In this fork, set the profile or `settings.js`:
+   ```json
+   {
+     "topography_enabled": true,
+     "topography_feed": "bot",
+     "topography_service_url": "http://127.0.0.1:8090"
+   }
+   ```
+   Every setting has an in-code default; a profile entry is enough.
+3. Join a vanilla Minecraft Java **1.20.1** server and play. The map fills in as the bot loads
+   chunks.
+
+**On-demand commands:** `!topography`, `!area_composition`, `!landforms`, `!shoreline`,
+`!flatAreas`, `!bridgeSpan`, `!recall`. `$TOPOGRAPHY` is injected into the prompt (cap 1200
+characters) and `/route` backs `!goToCoordinates` for far targets. Routing is **experimental and
+off by default** in the stage 1 release (`topography_routing: false`): in the probe it was not better
+than plain pathfinding across water.
+
+**What the bot can and cannot know:** only the Overworld, and only chunks it has loaded (the seen
+ledger). Anything else is "unexplored", never guessed; a chunk it has left is shown as it was when
+last seen. Chunk decoding is version-dependent: 1.20.1 is the tested version. `/survey` needs a
+save; without one it answers `unavailable`.
+
+**Settings (defaults in code):** `topography_enabled` (true), `topography_feed` (`bot` | `off`),
+`topography_perception` (true), `topography_routing` (false, experimental), `topography_debug`
+(false), `topography_render_chunks` (16), `topography_max_chars` (1200),
+`topography_perception_timeout_ms` (1500), `topography_token` (unset; also `TOPOGRAPHY_TOKEN`).
+`topography_enabled: false` makes this branch behave as CE `develop`.
+
+**See:** `CONTRACT.md` in the umbrella repo for the HTTP interface, and `docs/PROBE_RELEASE.md`
+for the measured comparison against plain Mindcraft and vision.
+
 ## Develop
 
 This is the default development branch. Native tools and the optional Brain/Task/RP system are maintained separately on [agent-system](https://github.com/mindcraft-ce/mindcraft-ce/tree/agent-system).

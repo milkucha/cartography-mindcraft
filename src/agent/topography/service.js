@@ -25,7 +25,7 @@ export function clearPerceptionCache() {
 /** Headers for every service request; adds the shared bearer token when `topography_token` is set. */
 export function serviceHeaders(extra = {}) {
     const headers = { ...extra };
-    const token = settings.topography_token;
+    const token = settings.topography_token || globalThis.process?.env?.TOPOGRAPHY_TOKEN;
     if (token)
         headers.Authorization = `Bearer ${token}`;
     return headers;

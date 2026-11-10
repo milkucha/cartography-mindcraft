@@ -52,7 +52,7 @@ function cfg(agent, key, fallback) {
 
 export function routingEnabled(agent) {
     if (cfg(agent, 'topography_enabled', true) === false) return false;
-    return cfg(agent, 'topography_routing', true) !== false;
+    return cfg(agent, 'topography_routing', false) !== false;
 }
 
 const hdist = (ax, az, bx, bz) => Math.hypot(ax - bx, az - bz);

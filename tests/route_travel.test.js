@@ -16,7 +16,7 @@ function makeBot({ x = 0, z = 0, loaded = false, health = 20, food = 20, time = 
 function makeAgent(opts = {}) {
     const { profile = {}, memory = undefined, ...botOpts } = opts;
     const bot = makeBot(botOpts);
-    return { name: 'Bot', bot, memory, prompter: { profile } };
+    return { name: 'Bot', bot, memory, prompter: { profile: { topography_routing: true, ...profile } } };
 }
 
 /** Plans from the bot's current position straight at the target in steps; every call is recorded. */
@@ -99,6 +99,12 @@ test('topography disabled (master switch or routing switch) is vanilla', async (
         assert.equal(await run(agent, { x: 400, y: 70, z: 0 }, makeDeps(agent, { fetchRoute })), null);
         assert.equal(fetchRoute.calls.length, 0);
     }
+});
+
+test('routing is off by default in the release (experimental)', () => {
+    const agent = makeAgent();
+    agent.prompter.profile = {}; // no per-profile override
+    assert.equal(shouldRoute(agent, { x: 400, y: null, z: 0 }), false);
 });
 
 test('the nether and unknown coordinates are not routed', async () => {
