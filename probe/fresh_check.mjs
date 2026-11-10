@@ -8,7 +8,8 @@
  * one player-typed `!flatAreas` command and checks the stored record.
  */
 import { spawn } from 'node:child_process';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -25,15 +26,30 @@ const SERVICE = path.resolve(arg('service', 'C:/Users/milkucha/Desktop/DEV/PROJE
 const SERVER_DIR = path.resolve(arg('world', process.env.MC_TEST_WORLD_DIR || 'C:/Users/milkucha/AppData/Local/Temp/opencode/seed-0'));
 const PORT = Number(arg('port', '8090'));
 const NAME = `fresh-${Date.now()}`;
+const world = JSON.parse(readFileSync(path.join(here, 'world.json'), 'utf8'));
+
+// node:http avoids a Node 22 undici parser assertion seen with rapid fetch polling.
+const get = (path) => new Promise((resolve) => {
+    const request = http.get({ host: '127.0.0.1', port: PORT, path }, (response) => {
+        let body = '';
+        response.on('data', chunk => { body += chunk; });
+        response.on('end', () => {
+            try { resolve({ status: response.statusCode, body: JSON.parse(body) }); }
+            catch { resolve({ status: response.statusCode, body: null }); }
+        });
+    });
+    request.on('error', () => resolve({ status: 0, body: null }));
+    request.setTimeout(3000, () => { request.destroy(); resolve({ status: 0, body: null }); });
+});
 
 const server = await startServer(SERVER_DIR, { seed: '0' });
 const service = spawn('python', ['main.py', '--name', NAME, '--port', String(PORT)], { cwd: SERVICE, stdio: ['ignore', 'pipe', 'pipe'] });
 service.stderr.on('data', () => {});
 for (let i = 0; i < 120; i++) {
-    try { if ((await fetch(`http://127.0.0.1:${PORT}/health`)).ok) break; } catch { /* wait */ }
+    if ((await get('/health')).status === 200) break;
     await sleep(250);
 }
-const health = await (await fetch(`http://127.0.0.1:${PORT}/health`)).json();
+const health = (await get('/health')).body;
 console.log('HEALTH', JSON.stringify({ loader: health.loader_available, hot: health.hot_chunks }));
 
 const env = {
@@ -51,24 +67,27 @@ mc.stdout.on('data', d => log.push(String(d)));
 mc.stderr.on('data', d => log.push(String(d)));
 const controller = await join({ username: 'FreshCheck' });
 let seen = 0;
-for (let i = 0; i < 60; i++) {
+const cx = Math.floor(world.spawn?.x ?? -26) >> 4;
+const cz = Math.floor(world.spawn?.z ?? -2) >> 4;
+for (let i = 0; i < 90; i++) {
     await sleep(1000);
-    try { seen = (await (await fetch(`http://127.0.0.1:${PORT}/seen_stats?agent=Topo`)).json()).chunks; } catch { /* wait */ }
-    if (seen > 0) break;
+    const stats = await get('/seen_stats?agent=Topo');
+    seen = Number(stats.body?.chunks) || 0;
+    const chunk = await get(`/chunk?cx=${cx}&cz=${cz}`);
+    if (seen > 0 && chunk.status === 200) break;
 }
 console.log('SEEN', seen);
-const reply = await new Promise(resolve => {
-    const timer = setTimeout(() => resolve('(no reply)'), 20000);
-    controller.on('chat', (username, message) => {
-        if (username !== 'Topo') return;
-        clearTimeout(timer);
-        resolve(message);
-    });
-    controller.chat('!flatAreas(-26, -2, 64, 9, 9)');
-});
+await sleep(3000); // let the spawn greeting finish before the command
+const replies = [];
+const onChat = (username, message) => { if (username === 'Topo') replies.push(message); };
+controller.on('chat', onChat);
+controller.chat('!flatAreas(-26, -2, 64, 9, 9)');
+await sleep(8000);
+controller.removeListener('chat', onChat);
+const reply = replies.join(' | ');
 console.log('FLAT_AREAS_REPLY', String(reply).replace(/\n/g, ' | ').slice(0, 300));
-const recall = await (await fetch(`http://127.0.0.1:${PORT}/recall?x=0&z=0`)).json();
-console.log('RECALL_SOURCE', recall.source ?? recall.error);
+const recall = (await get('/recall?x=0&z=0')).body;
+console.log('RECALL_SOURCE', recall?.source ?? recall?.error);
 const dbDir = path.join(SERVICE, 'maps');
 console.log('DB', existsSync(dbDir) ? readdirSync(dbDir).filter(f => f.includes(NAME)).join(',') : '(no maps dir)');
 
