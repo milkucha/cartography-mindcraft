@@ -248,8 +248,13 @@ export class Feed {
                 throw new Error(`HTTP ${response.status}`);
             this.sent += batch.length;
             const now = this.now();
-            for (const entry of batch)
+            for (const entry of batch) {
                 this.lastSent.set(`${entry.cx},${entry.cz}`, now);
+                if (this.lastSent.size > 20000) {
+                    const oldest = this.lastSent.keys().next().value;
+                    if (oldest !== undefined) this.lastSent.delete(oldest);
+                }
+            }
             if (this.resync) {
                 // first success after a failure: everything loaded is re-sent
                 this.resync = false;
