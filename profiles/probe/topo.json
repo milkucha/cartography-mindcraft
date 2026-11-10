@@ -1,0 +1,6 @@
+{
+    "name":  "Topo",
+    "model":  "deepseek-flash",
+    "topography_enabled":  true,
+    "allow_vision":  false
+}

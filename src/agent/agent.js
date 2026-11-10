@@ -17,6 +17,8 @@ import settings from './settings.js';
 import { Task } from './tasks/tasks.js';
 import { speak } from './speak.js';
 import { log, validateNameFormat, handleDisconnection } from './connection_handler.js';
+import { pushPositionIfMoved } from './topography/service.js';
+import { SeenReporter } from './topography/seen.js';
 
 export class Agent {
     async start(load_mem=false, init_message=null, count_id=0) {
@@ -64,6 +66,9 @@ export class Agent {
 
         console.log(this.name, 'logging into minecraft...');
         this.bot = initBot(this.name);
+        // Seen ledger is attached directly on develop (no memory subsystem to hang it on).
+        this.seen = new SeenReporter(this);
+        try { this.seen.attach(this.bot); } catch (e) { console.warn('[topography] seen reporter:', e?.message || e); }
         
         // Connection Handler
         const onDisconnect = (event, reason) => {
@@ -521,6 +526,7 @@ export class Agent {
     async update(delta) {
         await this.bot.modes.update();
         this.self_prompter.update(delta);
+        pushPositionIfMoved(this);
         await this.checkTaskDone();
     }
 
