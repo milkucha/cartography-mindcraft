@@ -1,0 +1,51 @@
+{
+  "seed": "0",
+  "minecraft_version": "1.20.1",
+  "spawn": {
+    "x": -26,
+    "y": 68,
+    "z": -2
+  },
+  "tasks": {
+    "N1": {
+      "description": "Go to the far target across water",
+      "target": {
+        "x": 450,
+        "y": 65,
+        "z": -2
+      },
+      "command": "!goToCoordinates(450, 65, -2, 1)"
+    },
+    "N2": {
+      "description": "Go to a far target over unexplored land",
+      "target": {
+        "x": 50,
+        "y": 86,
+        "z": -200
+      },
+      "command": "!goToCoordinates(50, 86, -200, 1)"
+    },
+    "N3": {
+      "description": "Stair corridor, fixed goal past the stairs",
+      "start": {
+        "x": 10,
+        "y": 63,
+        "z": -8
+      },
+      "target": {
+        "x": 10,
+        "y": 74,
+        "z": -36
+      },
+      "command": "!goToCoordinates(10, 74, -36, 1)"
+    },
+    "P2": {
+      "description": "Find a flat 9x9 place for a house and go there",
+      "center": {
+        "x": -29,
+        "y": 63,
+        "z": -36
+      }
+    }
+  }
+}

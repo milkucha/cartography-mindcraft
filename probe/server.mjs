@@ -1,0 +1,149 @@
+/**
+ * Start/stop a throwaway Minecraft server and run console commands.
+ *
+ *   MC_TEST_JAVA=C:\path\to\java.exe
+ *   MC_TEST_SERVER_JAR=C:\path\to\server-1.20.1.jar
+ *
+ * The harness never downloads a jar: those two are preconditions. The server
+ * directory is created on first run and reused afterwards, so the world (and its
+ * fixtures) survive restarts.
+ */
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, writeFileSync, readFileSync, copyFileSync } from 'node:fs';
+import path from 'node:path';
+
+const DEFAULT_LEVEL_TYPE = 'minecraft\\:normal';
+
+export function javaPath() {
+    return process.env.MC_TEST_JAVA || 'java';
+}
+
+export function jarPath() {
+    const jar = process.env.MC_TEST_SERVER_JAR;
+    if (!jar || !existsSync(jar))
+        throw new Error('MC_TEST_SERVER_JAR must point at the Minecraft 1.20.1 server jar');
+    return jar;
+}
+
+function writeIfMissing(file, text) {
+    if (!existsSync(file))
+        writeFileSync(file, text);
+}
+
+/**
+ * Prepare a server directory. `seed` and `levelType` only apply when the world
+ * is generated for the first time (no `world/` yet).
+ */
+export function prepareServer(dir, {
+    seed = 'topography',
+    levelType = DEFAULT_LEVEL_TYPE,
+    port = 25565,
+    viewDistance = 16,
+    simulationDistance = 10,
+    eulaAccepted = true,
+} = {}) {
+    mkdirSync(dir, { recursive: true });
+    const jar = path.join(dir, 'server.jar');
+    if (!existsSync(jar))
+        copyFileSync(jarPath(), jar);
+    writeFileSync(path.join(dir, 'eula.txt'), `eula=${eulaAccepted ? 'true' : 'false'}\n`);
+    const properties = path.join(dir, 'server.properties');
+    if (!existsSync(properties)) {
+        writeFileSync(properties, [
+            `server-port=${port}`,
+            'online-mode=false',
+            'spawn-protection=0',
+            'difficulty=peaceful',
+            `view-distance=${viewDistance}`,
+            `simulation-distance=${simulationDistance}`,
+            'max-players=4',
+            'motd=topography probe',
+            'enable-status=true',
+            'enable-rcon=false',
+            'allow-nether=false',
+            'allow-flight=true',
+            'sync-chunk-writes=false',
+            `level-seed=${seed}`,
+            `level-type=${levelType}`,
+            'level-name=world',
+            'gamemode=creative',
+        ].join('\n') + '\n');
+    }
+    return jar;
+}
+
+/** A running server. `command()` writes a line to the server console. */
+export class TestServer {
+    constructor(child, { dir }) {
+        this.child = child;
+        this.dir = dir;
+        this.log = [];
+        this.exited = false;
+        child.stdout.setEncoding('utf8');
+        child.stderr.setEncoding('utf8');
+        const onData = (data) => {
+            for (const line of String(data).split(/\r?\n/)) {
+                if (!line) continue;
+                this.log.push(line);
+                if (this.log.length > 5000) this.log.shift();
+                this._onLine?.(line);
+            }
+        };
+        child.stdout.on('data', onData);
+        child.stderr.on('data', onData);
+        child.once('exit', () => { this.exited = true; });
+    }
+
+    /** Resolve when a line matching `re` appears (also checks already-seen lines). */
+    waitFor(re, timeoutMs = 120000) {
+        const pattern = re instanceof RegExp ? re : new RegExp(re);
+        for (const line of this.log) if (pattern.test(line)) return Promise.resolve(line);
+        return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                this._onLine = null;
+                reject(new Error(`timeout waiting for ${pattern}; last log: ${this.log.slice(-10).join(' | ')}`));
+            }, timeoutMs);
+            timer.unref?.();
+            this._onLine = (line) => {
+                if (!pattern.test(line)) return;
+                clearTimeout(timer);
+                this._onLine = null;
+                resolve(line);
+            };
+        });
+    }
+
+    command(line) {
+        if (this.exited) throw new Error('server has exited');
+        this.child.stdin.write(`${line}\n`);
+    }
+
+    async stop(timeoutMs = 30000) {
+        if (this.exited) return;
+        try { this.command('stop'); } catch { /* already down */ }
+        const done = new Promise(resolve => this.child.once('exit', resolve));
+        const timer = new Promise(resolve => setTimeout(resolve, timeoutMs));
+        await Promise.race([done, timer]);
+    }
+}
+
+/**
+ * Start a server in `dir`, creating the world on first use. Waits for
+ * "Done (" so callers can talk to it.
+ */
+export async function startServer(dir, options = {}) {
+    const jar = prepareServer(dir, options);
+    const args = ['-Xmx2G', '-Xms1G', '-jar', jar, 'nogui'];
+    const child = spawn(javaPath(), args, { cwd: dir, stdio: ['pipe', 'pipe', 'pipe'] });
+    const server = new TestServer(child, { dir });
+    await server.waitFor(/Done \(/, options.startTimeoutMs ?? 300000);
+    return server;
+}
+
+/** Read the seed from level.dat if the server generated one (best effort). */
+export function readSeed(dir) {
+    const props = path.join(dir, 'server.properties');
+    if (!existsSync(props)) return null;
+    const match = readFileSync(props, 'utf8').match(/^level-seed=(.*)$/m);
+    return match ? match[1] : null;
+}
