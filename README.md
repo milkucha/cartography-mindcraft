@@ -57,7 +57,9 @@ storage. A save or the Fabric plugin can still be used as an optional feed.
      "topography_service_url": "http://127.0.0.1:8090"
    }
    ```
-   Every setting has an in-code default; a profile entry is enough.
+   Every setting has an in-code default; a profile entry is enough. Point Mindcraft at the server in
+   `settings.js` (`"host"`, `"port"`, `"minecraft_version": "1.20.1"`) and add your model key to
+   `keys.json`.
 3. Join a vanilla Minecraft Java **1.20.1** server and play. The map fills in as the bot loads
    chunks.
 

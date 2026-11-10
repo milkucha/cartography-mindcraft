@@ -247,8 +247,12 @@ function findDirection(text) {
     return short ? { name: short[1], angle: DIR_SHORT[short[1]] } : null;
 }
 function findDistance(text) {
-    const match = String(text || '').match(/(\d+(?:\.\d+)?)\s*(?:blocks?|m\b)/i);
-    return match ? Number(match[1]) : null;
+    const value = String(text || '');
+    if (/\bdozen\b/i.test(value)) return 12;
+    const withUnit = value.match(/(?:about|roughly|around|approx(?:imately)?|~)?\s*(\d+(?:\.\d+)?)\s*(?:blocks?|m\b|away|out\b)/i);
+    if (withUnit) return Number(withUnit[1]);
+    const bare = value.match(/(?<!y[= ])\b(\d+(?:\.\d+)?)\b(?!\s*[xz])/i);
+    return bare ? Number(bare[1]) : null;
 }
 function scoreP1(answer, truth) {
     const sents = sentences(answer);
