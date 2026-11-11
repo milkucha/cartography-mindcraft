@@ -47,14 +47,14 @@ function navReport(recs, directory) {
     const summary = summarise(recs);
     const result = verdict(summary);
     const lines = [`# Navigation retest: ${path.basename(directory)}`, ''];
-    lines.push('| Task-variant | Agent | Arrivals | End reasons | Median s | Median path | Median water s | Deaths | Median tokens | Hand-backs |');
-    lines.push('|---|---|---|---|---|---|---|---|---|---|');
+    lines.push('| Task-variant | Agent | Arrivals | End reasons | Gave up | Went around | Median s | Median path | Median water s | Deaths | Median tokens | Hand-backs |');
+    lines.push('|---|---|---|---|---|---|---|---|---|---|---|---|');
     for (const key of summary.expected) {
         for (const ag of ['vanilla', 'topo']) {
             const c = summary.cells[key]?.[ag];
             if (!c) continue;
             const ends = Object.entries(c.ends).map(([e, n]) => `${e} ${n}`).join(', ');
-            lines.push(`| ${key} | ${ag === 'topo' ? 'Topo' : 'Vanilla'} | ${c.A}/${c.runs} | ${ends} | ${f(c.Tm)} | ${f(c.pathM)} | ${f(c.Wm)} | ${c.D} | ${f(c.tokensM)} | ${c.handbacks} |`);
+            lines.push(`| ${key} | ${ag === 'topo' ? 'Topo' : 'Vanilla'} | ${c.A}/${c.runs} | ${ends} | ${c.G} | ${c.around}/${c.runs} | ${f(c.Tm)} | ${f(c.pathM)} | ${f(c.Wm)} | ${c.D} | ${f(c.tokensM)} | ${c.handbacks} |`);
         }
     }
     const tasksFile = path.join(here, 'nav_tasks.json');
@@ -64,18 +64,22 @@ function navReport(recs, directory) {
         const raw = file && !Array.isArray(file) && file.tasks ? file.tasks : file;
         const list = Array.isArray(raw) ? raw : Object.entries(raw).map(([id, t]) => ({ id, ...t }));
         lines.push('| Task | Class | Straight | Longest water | Total water | Detour |', '|---|---|---|---|---|---|');
-        for (const t of list) lines.push(`| ${t.id} | ${t.class ?? '-'} | ${f(t.straight_blocks)} | ${f(t.longest_water_blocks)} | ${f(t.total_water_blocks)} | ${f(t.detour_blocks)} |`);
+        const lakeName = t => {
+            const l = t.lake ?? (t.id === 'NL1' ? 'small' : t.id === 'NL2' ? 'big' : null);
+            return l ? ` (${l} lake)` : '';
+        };
+        for (const t of list) lines.push(`| ${t.id}${lakeName(t)} | ${t.class ?? '-'} | ${f(t.straight_blocks)} | ${f(t.longest_water_blocks)} | ${f(t.total_water_blocks)} | ${f(t.detour_blocks)} |`);
     } else {
         lines.push('nav_tasks.json not found.');
     }
     const R = result.rules;
     const mark = ok => (ok ? 'PASS' : 'FAIL');
     lines.push('', '## Rules', '');
-    lines.push(`- R1 not worse: ${mark(R.R1.ok)} (total arrivals Topo ${R.R1.totalTopo}, Vanilla ${R.R1.totalVanilla}; ${R.R1.per.map(p => `${p.key} ${p.topo}/${p.vanilla}`).join(', ') || 'none'})`);
-    lines.push(`- R2 not slower: ${mark(R.R2.ok)} (${R.R2.per.map(p => `${p.key} ${f(p.topo)}s vs ${f(p.vanilla)}s`).join(', ') || 'no task-variant with 3/3 on both'})`);
-    lines.push(`- R3 safe: ${mark(R.R3.ok)} (deaths Topo ${R.R3.deathsTopo}, Vanilla ${R.R3.deathsVanilla}; Topo error records ${R.R3.topoErrors})`);
-    lines.push(`- R4 benefit: ${mark(R.R4.ok)} (Topo wins ${R.R4.wins.length} lake task-variants${R.R4.wins.length ? ': ' + R.R4.wins.map(w => `${w.key} (${w.reason})`).join(', ') : ''})`);
-    lines.push(`- R5 cost: ${mark(R.R5.ok)} (median tokens Topo ${f(R.R5.topo)}, Vanilla ${f(R.R5.vanilla)})`);
+    lines.push(`- R1 completes the task: ${mark(R.R1.ok)} (total arrivals Topo ${R.R1.totalTopo}, Vanilla ${R.R1.totalVanilla}; ${R.R1.per.map(p => `${p.key} ${p.topo}/${p.vanilla}`).join(', ') || 'none'})`);
+    lines.push(`- R2 no extra mistakes: ${mark(R.R2.ok)} (deaths Topo ${R.R2.deathsTopo}, Vanilla ${R.R2.deathsVanilla}; gave up Topo ${R.R2.gaveUpTopo}, Vanilla ${R.R2.gaveUpVanilla}; Topo error records ${R.R2.topoErrors})`);
+    lines.push(`- R3 player-like on the big lake: ${R.R3.noData ? 'NOT PASSED (no data)' : mark(R.R3.ok)}${R.R3.noData ? '' : ` (went around, Topo vs Vanilla: ${R.R3.per.map(p => `${p.key} ${p.topo}/${p.n} vs ${p.vanilla}/${p.nVanilla}`).join(', ')})`}`);
+    lines.push(`- R4 cost: ${mark(R.R4.ok)} (median tokens Topo ${f(R.R4.topo)}, Vanilla ${f(R.R4.vanilla)})`);
+    lines.push('', 'Time, path and water time are reported, not judged.');
     lines.push('', `## Verdict: ${result.verdict}`);
     if (result.missing.length) lines.push('', `Missing task-variants (skipped by every rule): ${result.missing.join(', ')}`);
     const errs = summary.errors;

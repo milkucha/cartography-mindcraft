@@ -5,10 +5,11 @@ import { summarise, verdict } from './nav_verdict.mjs';
 let n = 0;
 const rec = (key, agent, o = {}) => {
     const cut = key.indexOf('-');
+    const arrived = o.arrived ?? true;
     return {
         task: key.slice(0, cut), variant: key.slice(cut + 1), agent, run: ++n,
         metrics: {
-            arrived: o.arrived ?? true, end: o.arrived === false ? 'timeout' : 'arrived',
+            arrived, end: o.end ?? (arrived ? 'arrived' : 'timeout'),
             seconds: o.s ?? 100, path_length: 200, water_seconds: o.w ?? 0, deaths: o.d ?? 0,
         },
         tokens: { total: o.tok ?? 1000 },
@@ -19,60 +20,73 @@ const three = (key, agent, o = {}) => [0, 1, 2].map(i => rec(key, agent, typeof 
 const KEYS = ['NC-cold', 'NR-cold', 'NL1-cold', 'NL1-seen', 'NL2-cold', 'NL2-seen'];
 const all = (agent, o) => KEYS.flatMap(k => three(k, agent, typeof o === 'function' ? o(k) : o));
 const run = recs => verdict(summarise(recs));
+const big = k => k.startsWith('NL2');
+// Vanilla swims the big lake; Topo goes around it.
+const vanSwims = k => (big(k) ? { w: 40 } : {});
+const topoAround = k => (big(k) ? { w: 0 } : {});
 
 test('SHIP ON', () => {
-    const v = run([...all('Vanilla', { s: 100 }), ...all('Topo', k => ({ s: k.startsWith('NL1') ? 60 : 100 }))]);
+    const v = run([...all('Vanilla', vanSwims), ...all('Topo', topoAround)]);
     assert.equal(v.verdict, 'SHIP ON');
-    assert.equal(v.wins.length, 2);
+    assert.ok(Object.values(v.rules).every(r => r.ok));
+});
+
+test('KEEP EXPERIMENTAL when R3 fails', () => {
+    const v = run([...all('Vanilla', vanSwims), ...all('Topo', vanSwims)]);
+    assert.equal(v.rules.R3.ok, false);
+    assert.equal(v.verdict, 'KEEP EXPERIMENTAL');
 });
 
 test('KEEP EXPERIMENTAL when R4 fails', () => {
-    const v = run([...all('Vanilla', { s: 100 }), ...all('Topo', { s: 100 })]);
-    assert.equal(v.verdict, 'KEEP EXPERIMENTAL');
+    const v = run([...all('Vanilla', k => ({ ...vanSwims(k), tok: 1000 })), ...all('Topo', k => ({ ...topoAround(k), tok: 2500 }))]);
     assert.equal(v.rules.R4.ok, false);
+    assert.equal(v.verdict, 'KEEP EXPERIMENTAL');
 });
 
-test('WORSE THAN PLAIN when Topo dies more', () => {
-    const v = run([...all('Vanilla', { s: 100 }), ...all('Topo', { s: 60, d: 1 })]);
-    assert.equal(v.verdict, 'WORSE THAN PLAIN');
-    assert.equal(v.rules.R3.ok, false);
-});
-
-test('Topo error record fails R3; arrival gap fails R1', () => {
-    const withError = [...all('Vanilla', {}), ...all('Topo', {}), rec('NC-cold', 'Topo', { error: 'boom' })];
-    assert.equal(run(withError).rules.R3.ok, false);
-    const v = run([...all('Vanilla', {}), ...all('Topo', k => (k === 'NR-cold' ? { arrived: false } : {}))]);
+test('WORSE THAN PLAIN when R1 fails (arrival gap)', () => {
+    const v = run([...all('Vanilla', vanSwims), ...all('Topo', k => (k === 'NR-cold' ? { arrived: false } : topoAround(k)))]);
     assert.equal(v.rules.R1.ok, false);
     assert.equal(v.verdict, 'WORSE THAN PLAIN');
 });
 
-test('R2 and R5', () => {
-    const slow = run([...all('Vanilla', { s: 100 }), ...all('Topo', k => ({ s: k === 'NC-cold' ? 130 : 100 }))]);
-    assert.equal(slow.rules.R2.ok, false);
-    const costly = run([...all('Vanilla', { tok: 1000 }), ...all('Topo', { tok: 2500 })]);
-    assert.equal(costly.rules.R5.ok, false);
-    assert.equal(costly.verdict, 'KEEP EXPERIMENTAL');
+test('R2 fails on gave-ups alone', () => {
+    const v = run([...all('Vanilla', vanSwims), ...all('Topo', k => ({ ...topoAround(k), ...(k === 'NC-cold' ? { end: 'gave_up' } : {}) }))]);
+    assert.equal(v.rules.R1.ok, true);
+    assert.equal(v.rules.R2.deathsTopo, 0);
+    assert.equal(v.rules.R2.gaveUpTopo, 3);
+    assert.equal(v.rules.R2.ok, false);
+    assert.equal(v.verdict, 'WORSE THAN PLAIN');
 });
 
-test('win clause: more arrivals', () => {
-    const v = run([...three('NL1-cold', 'Vanilla', {}).map((r, i) => (i ? { ...r, metrics: { ...r.metrics, arrived: false } } : r)), ...three('NL1-cold', 'Topo', {})]);
-    assert.deepEqual(v.wins.map(w => w.reason), ['more arrivals']);
+test('R2 fails on deaths and on Topo error records', () => {
+    assert.equal(run([...all('Vanilla', vanSwims), ...all('Topo', k => ({ ...topoAround(k), d: 1 }))]).rules.R2.ok, false);
+    const withError = [...all('Vanilla', vanSwims), ...all('Topo', topoAround), rec('NC-cold', 'Topo', { error: 'boom' })];
+    assert.equal(run(withError).rules.R2.ok, false);
 });
 
-test('win clause: faster at equal arrivals of at least 2', () => {
-    assert.equal(run([...three('NL1-cold', 'Vanilla', { s: 100 }), ...three('NL1-cold', 'Topo', { s: 80 })]).wins.length, 1);
-    assert.equal(run([...three('NL1-cold', 'Vanilla', { s: 100 }), ...three('NL1-cold', 'Topo', { s: 81 })]).wins.length, 0);
+test('R3 needs 2 of 3 around in every big-lake variant; Vanilla reported', () => {
+    const topo = (cold, seen) => KEYS.flatMap(k => (big(k)
+        ? [0, 1, 2].map(i => rec(k, 'Topo', { w: i < (k === 'NL2-cold' ? cold : seen) ? 0 : 40 }))
+        : three(k, 'Topo', {})));
+    const pass = run([...all('Vanilla', vanSwims), ...topo(2, 3)]);
+    assert.equal(pass.rules.R3.ok, true);
+    assert.deepEqual(pass.rules.R3.per.map(p => [p.key, p.topo, p.vanilla]), [['NL2-cold', 2, 0], ['NL2-seen', 3, 0]]);
+    assert.equal(run([...all('Vanilla', vanSwims), ...topo(2, 1)]).rules.R3.ok, false);
 });
 
-test('win clause: less water time', () => {
-    assert.equal(run([...three('NL2-seen', 'Vanilla', { s: 100, w: 20 }), ...three('NL2-seen', 'Topo', { s: 110, w: 10 })]).wins.length, 1);
-    assert.equal(run([...three('NL2-seen', 'Vanilla', { s: 100, w: 9 }), ...three('NL2-seen', 'Topo', { s: 110, w: 1 })]).wins.length, 0);
-    assert.equal(run([...three('NL2-seen', 'Vanilla', { s: 100, w: 20 }), ...three('NL2-seen', 'Topo', { s: 130, w: 5 })]).wins.length, 0);
+test('R3 with no big-lake data is not passed', () => {
+    const keys = ['NC-cold', 'NR-cold', 'NL1-cold', 'NL1-seen'];
+    const v = run(keys.flatMap(k => [...three(k, 'Vanilla', {}), ...three(k, 'Topo', {})]));
+    assert.equal(v.rules.R3.noData, true);
+    assert.equal(v.rules.R3.ok, false);
+    assert.equal(v.verdict, 'KEEP EXPERIMENTAL');
 });
 
 test('missing task-variant is skipped and listed', () => {
     const s = summarise([...three('NL1-cold', 'Vanilla', {}), ...three('NL1-cold', 'Topo', {}), ...three('NC-cold', 'Topo', {})]);
     assert.ok(s.missing.includes('NC-cold'));
     assert.ok(s.missing.includes('NR-cold'));
-    assert.deepEqual(verdict(s).rules.R1.per.map(p => p.key), ['NL1-cold']);
+    const v = verdict(s);
+    assert.deepEqual(v.rules.R1.per.map(p => p.key), ['NL1-cold']);
+    assert.deepEqual(v.missing, s.missing);
 });
