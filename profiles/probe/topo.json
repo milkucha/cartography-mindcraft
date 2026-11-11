@@ -2,5 +2,7 @@
     "name":  "Topo",
     "model":  "deepseek-flash",
     "topography_enabled":  true,
+    "topography_routing":  true,
+    "topography_debug":  true,
     "allow_vision":  false
 }

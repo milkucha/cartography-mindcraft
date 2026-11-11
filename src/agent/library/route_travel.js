@@ -23,6 +23,9 @@ export const MAX_LEGS = 80;
 export const MAX_CONSECUTIVE_FAILS = 2;
 export const FRONTIER_WAIT_MS = 2500;     // let chunk data catch up before replanning at the edge of the map
 export const MAX_FRONTIER_RETRIES = 2;
+export const SHORE_BUDGET = 150;          // blocks of shore walked without progress before trying the other side
+export const SHORE_PROGRESS = 8;          // blocks the straight-line distance to the target must drop to count
+export const SHORE_TRIP_MAX = 600;        // blocks of shore-following per trip, both sides together
 export const HANDBACK = {
     damageDrop: 2,                        // health points lost since the last check
     lowHealth: 8,
@@ -78,11 +81,13 @@ export function shouldRoute(agent, target) {
 }
 
 // ---- service access ----
-export async function fetchRoute(agent, from, to, { fetchImpl = globalThis.fetch, timeoutMs = ROUTE_TIMEOUT_MS } = {}) {
+export async function fetchRoute(agent, from, to, { fetchImpl = globalThis.fetch, timeoutMs = ROUTE_TIMEOUT_MS, shore = null, shoreFrom = null } = {}) {
     const q = new URLSearchParams({ x: String(Math.floor(from.x)), z: String(Math.floor(from.z)),
         x2: String(Math.floor(to.x)), z2: String(Math.floor(to.z)), agent: String(agent.name) });
     const dimension = getDimension(agent);
     if (dimension) q.set('dimension', dimension);
+    if (shore) q.set('shore', String(shore));
+    if (Number.isFinite(shoreFrom)) q.set('shore_from', String(shoreFrom));
     const response = await fetchImpl(`${getServiceUrl()}/route?${q}`, { signal: AbortSignal.timeout(timeoutMs), headers: serviceHeaders() });
     if (!response.ok) throw new Error(`route HTTP ${response.status}`);
     const data = await response.json();
@@ -140,6 +145,11 @@ class Trip {
         this.lastSettlementCheck = -Infinity;
         this.chatted = null;        // speaker who spoke during the trip
         this.alert = null;          // set by the watcher while a leg runs
+        // shore-following: the side chosen for this trip and the current episode
+        this.shoreSide = null;
+        this.shoreTurned = false;
+        this.shoreTotal = 0;
+        this.shore = null;          // {entryRemaining, walked, best, walkedAtBest}
     }
     phrase(text) { if (!this.phrases.includes(text)) this.phrases.push(text); }
     report() {
@@ -158,6 +168,8 @@ function noteWaypoint(trip, wp) {
         case 'shore':
             if (wp.swim) trip.phrase(`crossed about ${wp.swim} blocks of water`);
             break;
+        case 'shore_follow':
+            break;   // the shore-episode phrase covers it
         default:
     }
 }
@@ -365,9 +377,12 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
         for (let leg = 0; leg < MAX_LEGS; leg++) {
             if (interrupted(bot)) return handBack(trip, 'cancelled', 'interrupted', 'you were interrupted');
             const pos = bot.entity.position;
+            const rem = hdist(pos.x, pos.z, target.x, target.z);
 
+            const shoreOpts = { shore: trip.shoreSide ?? 'auto' };
+            if (trip.shore) shoreOpts.shoreFrom = trip.shore.entryRemaining;
             try {
-                plan = await deps.fetchRoute(agent, pos, target);
+                plan = await deps.fetchRoute(agent, pos, target, shoreOpts);
             } catch (error) {
                 if (trip.legs === 0) return null; // nothing walked yet: behave exactly as before
                 deps.log(bot, `Route service unavailable (${error?.message ?? error}); continuing with plain pathfinding.`);
@@ -379,15 +394,27 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
             if (leg === 0) bridgeProgress(trip, pos.x, pos.z, true); // standing at a bridge end counts as entering it
             if (target.y == null && plan.target?.known && Number.isFinite(plan.target.y)) target.knownY = plan.target.y;
 
+            // shore episode bookkeeping: a plan with `shore` means the service picked a shoreline
+            if (plan.shore) {
+                if (!trip.shore) {
+                    trip.shore = { entryRemaining: rem, walked: 0, best: rem, walkedAtBest: 0 };
+                    if (trip.shoreSide === null) trip.shoreSide = plan.shore.side;
+                    trip.phrase('followed the shoreline to find a way around the water');
+                }
+            } else {
+                trip.shore = null;
+            }
+
             // substantial reroute: the new plan is much longer than what was left of the old one
-            if (trip.lastPlanDistance !== null && Number.isFinite(plan.distance)) {
+            // (never while following a shore: the detour is the point)
+            if (!plan.shore && trip.lastPlanDistance !== null && Number.isFinite(plan.distance)) {
                 const expected = Math.max(0, trip.lastPlanDistance - trip.lastLegLength);
                 if (plan.distance > expected + HANDBACK.rerouteExtra && plan.distance > expected * HANDBACK.rerouteFactor) {
                     trip.lastPlanDistance = plan.distance;
                     return handBack(trip, 'partial', 'rerouted', `newly seen terrain forced a substantially longer route (now about ${plan.distance} blocks, expected about ${round(expected)})`);
                 }
             }
-            trip.lastPlanDistance = plan.distance ?? null;
+            trip.lastPlanDistance = plan.shore ? null : (plan.distance ?? null);
 
             if (plan.status === 'blocked') {
                 return handBack(trip, 'blocked', 'route_blocked', plan.reason === 'start_unexplored'
@@ -396,10 +423,40 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
             }
             const waypoints = plan.waypoints.filter(w => hdist(pos.x, pos.z, w.x, w.z) >= WAYPOINT_REACHED || w.kind === 'target');
             const wp = waypoints[0];
+            const lastWp = waypoints[waypoints.length - 1];
             const remaining = plan.status === 'complete' ? (plan.distance ?? 0) : (plan.distance ?? 0) + (plan.remaining ?? 0);
+
+            const currentRem = () => {
+                const p = bot.entity.position;
+                return hdist(p.x, p.z, target.x, target.z);
+            };
+            // Give up on this side: flip once per trip, otherwise hand back honestly.
+            const endShoreSide = () => {
+                if (!trip.shoreTurned && trip.shoreTotal < SHORE_TRIP_MAX) {
+                    trip.shoreTurned = true;
+                    trip.shoreSide = trip.shoreSide === 'left' ? 'right' : 'left';
+                    trip.shore = trip.shore
+                        ? { entryRemaining: trip.shore.entryRemaining, walked: 0, best: currentRem(), walkedAtBest: 0 }
+                        : null;
+                    trip.phrase('turned back to try the other way along the shore');
+                    frontierRetries = 0;
+                    return null;
+                }
+                return handBack(trip, 'blocked', 'water_blocked',
+                    `water blocks the way; followed the shore both ways for ${round(trip.shoreTotal)} blocks without finding a way across`);
+            };
 
             if (!wp) {
                 if (plan.status === 'complete') break; // already at the target cell: finish below
+                if (plan.shore && plan.shore.end === 'frontier' && frontierRetries++ < MAX_FRONTIER_RETRIES) {
+                    await deps.sleep(FRONTIER_WAIT_MS);
+                    continue;
+                }
+                if (plan.shore) {
+                    const outcome = endShoreSide();
+                    if (!outcome) continue;
+                    return outcome;
+                }
                 // partial and nowhere to go: at the frontier
                 if (frontierRetries++ < MAX_FRONTIER_RETRIES) { await deps.sleep(FRONTIER_WAIT_MS); continue; }
                 return handBack(trip, 'partial', 'frontier', 'you are at the edge of the explored map',
@@ -433,6 +490,24 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
 
             const crossed = bridgeProgress(trip, after.x, after.z, !!ok);
             if (crossed) recordBridge(trip, crossed);
+
+            // shore mode: count the leg, notice real progress, and stop this side when it is spent
+            if (plan.shore && trip.shore) {
+                trip.shore.walked += moved;
+                trip.shoreTotal += moved;
+                const nowRem = hdist(after.x, after.z, target.x, target.z);
+                if (nowRem <= trip.shore.best - SHORE_PROGRESS) {
+                    trip.shore.best = nowRem;
+                    trip.shore.walkedAtBest = trip.shore.walked;
+                }
+                const spent = trip.shore.walked - trip.shore.walkedAtBest;
+                const atEnd = wp === lastWp && (plan.shore.end === 'dead_end' || plan.shore.end === 'loop');
+                if (spent >= SHORE_BUDGET || trip.shoreTotal >= SHORE_TRIP_MAX || atEnd) {
+                    const outcome = endShoreSide();
+                    if (!outcome) continue;
+                    return outcome;
+                }
+            }
 
             if (isFinal && ok) {
                 finished = true;

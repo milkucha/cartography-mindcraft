@@ -43,6 +43,8 @@ test('Vanilla and Eyes are plain Mindcraft: topography off and upstream prompts'
 
 test('Topo adds only topography: upstream prompts, no vision; only Eyes has vision', () => {
     assert.notEqual(P.Topo.topography_enabled, false);
+    assert.equal(P.Topo.topography_routing, true);
+    assert.equal(P.Topo.topography_debug, true);
     for (const k of ['conversing', 'coding', 'saving_memory']) assert.equal(P.Topo[k], undefined);
     assert.equal(P.Vanilla.allow_vision, false);
     assert.equal(P.Topo.allow_vision, false);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { routedTravel, routeOrNull, shouldRoute, HANDBACK, WAYPOINT_REACHED, MAX_CONSECUTIVE_FAILS } from '../src/agent/library/route_travel.js';
+import { routedTravel, routeOrNull, shouldRoute, fetchRoute, HANDBACK, WAYPOINT_REACHED, MAX_CONSECUTIVE_FAILS } from '../src/agent/library/route_travel.js';
 
 function makeBot({ x = 0, z = 0, loaded = false, health = 20, food = 20, time = 1000, players = {} } = {}) {
     const bot = new EventEmitter();
@@ -408,3 +408,136 @@ test('the commands are registered and wired to the router', async () => {
     const source = fs.readFileSync(new URL('../src/agent/commands/actions.js', import.meta.url), 'utf8');
     assert.equal((source.match(/routeOrNull\(/g) ?? []).length, 2);
 });
+
+// ---- shore-following ----
+function shorePlan(from, { side = 'left', end = 'step', dx = 40, dz = 0, distance = 40 } = {}) {
+    return {
+        status: 'partial', reason: 'water', blocked_by: 'water', distance, remaining: 300,
+        target: { known: false, y: null }, bridges: [], detours: [],
+        waypoints: [{ x: from.x + dx, y: 70, z: from.z + dz, kind: 'shore_follow' }],
+        shore: { side, cells: 16, length: 64, end },
+    };
+}
+
+function completePlan(to, ground = 70) {
+    return {
+        status: 'complete', distance: 1, remaining: 0, target: { x: to.x, z: to.z, y: ground, known: true },
+        bridges: [], detours: [], waypoints: [{ x: to.x, y: ground, z: to.z, kind: 'target' }],
+    };
+}
+
+test('fetchRoute sends shore and shore_from', async () => {
+    const agent = makeAgent();
+    const urls = [];
+    const fetchImpl = async url => {
+        urls.push(String(url));
+        return { ok: true, json: async () => completePlan({ x: 100, z: 0 }) };
+    };
+    await fetchRoute(agent, { x: 0, z: 0 }, { x: 100, z: 0 }, { fetchImpl, shore: 'left', shoreFrom: 120 });
+    assert.match(urls[0], /shore=left/);
+    assert.match(urls[0], /shore_from=120/);
+});
+
+test('shore parameters: auto first, then the chosen side, then the remembered side without shore_from', async () => {
+    const agent = makeAgent();
+    const calls = [];
+    let n = 0;
+    const fetchRoute = async (a, from, to, opts = {}) => {
+        calls.push({ from: { ...from }, opts: { ...opts } });
+        n++;
+        if (n === 1) return shorePlan(from);
+        if (n === 2) return { ...completePlan({ x: 300, z: 0 }), status: 'partial', waypoints: [{ x: from.x + 40, y: 70, z: 0, kind: 'bend' }] };
+        return completePlan({ x: 300, z: 0 });
+    };
+    const result = await run(agent, { x: 300, y: 70, z: 0 }, makeDeps(agent, { fetchRoute }));
+    assert.equal(result.status, 'ok');
+    assert.equal(calls[0].opts.shore, 'auto');
+    assert.equal(calls[0].opts.shoreFrom, undefined);
+    assert.equal(calls[1].opts.shore, 'left');
+    assert.equal(calls[1].opts.shoreFrom, 300);
+    assert.equal(calls[2].opts.shore, 'left');   // once chosen, auto is never sent again
+    assert.equal(calls[2].opts.shoreFrom, undefined);
+});
+
+test('150 blocks of shore without progress flips the side once and says so', async () => {
+    const agent = makeAgent();
+    const opts = [];
+    let n = 0;
+    const fetchRoute = async (a, from, to, o = {}) => {
+        opts.push({ ...o });
+        n++;
+        if (n <= 5) return shorePlan(from, { side: o.shore === 'right' ? 'right' : 'left', dx: 0, dz: 40 });
+        return completePlan({ x: 300, z: 0 });
+    };
+    const result = await run(agent, { x: 300, y: 70, z: 0 }, makeDeps(agent, { fetchRoute }));
+    assert.equal(result.status, 'ok');
+    assert.match(result.text, /turned back to try the other way along the shore/);
+    assert.equal(opts[0].shore, 'auto');
+    assert.equal(opts[4].shore, 'right');        // flipped after 4 legs (160 blocks)
+});
+
+test('both sides spent: an honest water_blocked stop names the blocks walked', async () => {
+    const agent = makeAgent();
+    const fetchRoute = async (a, from, to, o = {}) =>
+        shorePlan(from, { side: o.shore === 'right' ? 'right' : 'left', dx: 0, dz: 40 });
+    const result = await run(agent, { x: 300, y: 70, z: 0 }, makeDeps(agent, { fetchRoute }));
+    assert.equal(result.status, 'blocked');
+    assert.equal(result.code, 'water_blocked');
+    assert.match(result.text, /water blocks the way; followed the shore both ways for 320 blocks/);
+});
+
+test('8+ blocks of real progress resets the side budget', async () => {
+    const agent = makeAgent();
+    const fetchRoute = async (a, from, to) => from.x >= 360
+        ? completePlan({ x: 400, z: 0 })
+        : shorePlan(from, { dx: 40, dz: 0 });
+    const deps = makeDeps(agent, { fetchRoute });
+    const result = await run(agent, { x: 400, y: 70, z: 0 }, deps);
+    assert.equal(result.status, 'ok');
+    assert.doesNotMatch(result.text, /turned back/);
+    assert.equal(deps.goCalls.length, 10);
+});
+
+test('shoreTotal reaching 600 stops even while making progress', async () => {
+    const agent = makeAgent();
+    let legs = 0;
+    const fetchRoute = async (a, from) => {
+        legs++;
+        return shorePlan(from, { dx: 40, dz: 0 });
+    };
+    const deps = makeDeps(agent, { fetchRoute });
+    const result = await run(agent, { x: 2000, y: 70, z: 0 }, deps);
+    assert.equal(result.status, 'blocked');
+    assert.equal(result.code, 'water_blocked');
+    assert.match(result.text, /for 600 blocks/);
+    assert.equal(deps.goCalls.length, 15);
+    assert.equal(legs, 15);
+});
+
+test('a shore plan does not trigger the substantial-reroute hand-back', async () => {
+    const agent = makeAgent();
+    let n = 0;
+    const fetchRoute = async (a, from, to) => {
+        n++;
+        if (n === 1) return { ...completePlan({ x: 300, z: 0 }), status: 'partial', distance: 100, remaining: 200, waypoints: [{ x: from.x + 40, y: 70, z: 0, kind: 'bend' }] };
+        if (n === 2) return shorePlan(from, { distance: 600 });
+        return completePlan({ x: 300, z: 0 });
+    };
+    const result = await run(agent, { x: 300, y: 70, z: 0 }, makeDeps(agent, { fetchRoute }));
+    assert.equal(result.status, 'ok');
+});
+
+test('an interrupt during a shore leg stops before any further request', async () => {
+    const agent = makeAgent();
+    const fetchRoute = async (a, from) => shorePlan(from, { dz: 40 });
+    let calls = 0;
+    const deps = makeDeps(agent, {
+        fetchRoute: async (...a) => { calls++; return fetchRoute(...a); },
+        goTo: async (bot, x, y, z) => { bot.entity.position.x = x; bot.entity.position.z = z; agent.bot.interrupt_code = true; return true; },
+    });
+    const result = await run(agent, { x: 300, y: 70, z: 0 }, deps);
+    assert.equal(result.status, 'cancelled');
+    assert.equal(result.code, 'interrupted');
+    assert.equal(calls, 1);
+});
+
