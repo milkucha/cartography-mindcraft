@@ -59,6 +59,7 @@ test('topography on: prompts render the block and the compass guide', async () =
     const out = await render(p, p.profile.conversing);
     assert.match(out, /TOPOGRAPHY 16x16 chunks/);
     assert.match(out, /North is -Z/);
+    assert.match(out, /use !overview/);
     assert.doesNotMatch(out, STRAY);
     const coding = await render(p, p.profile.coding);
     assert.match(coding, /TOPOGRAPHY 16x16 chunks/);
@@ -70,6 +71,7 @@ test('topography off: prompts render exactly as CE develop (no terrain text)', a
     for (const key of ['conversing', 'coding']) {
         const out = await render(p, p.profile[key]);
         assert.doesNotMatch(out, /TOPOGRAPHY|North is -Z|topograph/i, key);
+        assert.doesNotMatch(out, /!overview/, key);
         assert.doesNotMatch(out, STRAY, key);
     }
 });

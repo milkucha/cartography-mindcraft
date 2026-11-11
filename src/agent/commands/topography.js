@@ -1,6 +1,6 @@
 import settings from '../settings.js';
 import { planBridge } from '../library/bridge_plan.js';
-import { getServiceUrl, terrainAgentName, serviceHeaders } from '../topography/service.js';
+import { getServiceUrl, getDimension, terrainAgentName, serviceHeaders } from '../topography/service.js';
 
 const REQUEST_TIMEOUT_MS = 5000;
 const MAX_RUNS = 80;
@@ -353,6 +353,87 @@ export function formatLandforms(data) {
     return pad(lines.join('\n'));
 }
 
+// ---- long-range overview ----
+export const OVERVIEW_MAX_CHARS = 800;
+const OVERVIEW_DIRECTIONS = ['north', 'northeast', 'east', 'southeast', 'south', 'southwest', 'west', 'northwest'];
+
+function overviewFeatureLine(feature) {
+    const at = Number.isFinite(feature.x) && Number.isFinite(feature.z) ? ` (${feature.x},${feature.z})` : '';
+    const distance = Number.isFinite(feature.distance) ? Math.round(feature.distance) : '?';
+    const direction = feature.direction || '?';
+    switch (feature.kind) {
+        case 'high_ground':
+            return `high ground: ${distance} ${direction}${at}${Number.isFinite(feature.y) ? ` y=${feature.y}` : ''}`;
+        case 'water':
+            return `water: ${distance} ${direction}${at}, about ${feature.chunks ?? '?'} chunks`
+                + `${feature.open ? ', extends beyond what you have seen' : ''}`;
+        case 'built':
+            return `built area: ${distance} ${direction}${at}`;
+        default:
+            return `${formatName(feature.kind)}: ${distance} ${direction}${at}`;
+    }
+}
+
+function overviewCellText(cell) {
+    const land = formatName(cell.land || 'unknown');
+    const water = Number(cell.water) > 0 ? `, water ${Math.round(cell.water * 100)}%` : '';
+    const y = Array.isArray(cell.y) ? `, y ${formatHeight(cell.y[0])}-${formatHeight(cell.y[1])}` : '';
+    const partial = cell.partial ? ' (partly seen)' : '';
+    return `${cell.from}-${cell.to} ${land}${water}${y}${partial}`;
+}
+
+/**
+ * Big-picture overview of everything the bot has seen beyond ~128 blocks, capped at 800 chars.
+ * Direction lines go first when trimming (outermost ring inward), then features from the end.
+ */
+export function formatOverview(data) {
+    if (!data || typeof data !== 'object' || data.unavailable)
+        return 'OVERVIEW: topography is not available here.';
+    const radius = Number.isFinite(data.radius) ? data.radius : 2048;
+    const header = `OVERVIEW of what you have seen (beyond ~128 blocks), radius ${radius}:`;
+    const featureLines = (Array.isArray(data.features) ? data.features : []).map(overviewFeatureLine);
+    let directionCells = [];
+    const cells = (Array.isArray(data.cells) ? data.cells : []).filter(cell => cell && cell.dir);
+    for (const direction of OVERVIEW_DIRECTIONS) {
+        const list = cells.filter(cell => cell.dir === direction)
+            .sort((a, b) => (a.from ?? 0) - (b.from ?? 0));
+        for (const cell of list)
+            directionCells.push({ direction, cell });
+    }
+    if (featureLines.length === 0 && directionCells.length === 0)
+        return 'OVERVIEW: you have not seen anything beyond your immediate surroundings yet.';
+
+    const render = () => {
+        const lines = [header, ...featureLines];
+        for (const direction of OVERVIEW_DIRECTIONS) {
+            const parts = directionCells.filter(item => item.direction === direction)
+                .map(item => overviewCellText(item.cell));
+            if (parts.length > 0)
+                lines.push(`${direction}: ${parts.join('; ')}`);
+        }
+        return lines.join('\n');
+    };
+
+    // Leave room for the newlines `pad()` adds around command output.
+    const cap = OVERVIEW_MAX_CHARS - 2;
+    let text = render();
+    while (text.length > cap && directionCells.length > 0) {
+        const outermost = Math.max(...directionCells.map(item => Number(item.cell.to) || 0));
+        const kept = directionCells.filter(item => (Number(item.cell.to) || 0) !== outermost);
+        if (kept.length === directionCells.length)
+            break;
+        directionCells = kept;
+        text = render();
+    }
+    while (text.length > cap && featureLines.length > 0) {
+        featureLines.pop();
+        text = render();
+    }
+    if (text.length > cap)
+        text = `${text.slice(0, cap - 1)}…`;
+    return text;
+}
+
 export const topographyList = [
     {
         name: '!topography',
@@ -438,6 +519,27 @@ export const topographyList = [
         },
         perform: function (agent, x, z) {
             return runQuery('/recall', { x, z }, formatRecall, agent);
+        }
+    },
+    {
+        name: '!overview',
+        description: 'Big-picture summary of everything you have seen beyond your immediate surroundings: far water, high ground, built areas and terrain by direction. Use it for questions about places that are far away or that you saw earlier.',
+        params: {
+            'radius': { type: 'int', description: 'Radius in blocks around you.', domain: [256, 4097, '[)'] }
+        },
+        perform: function (agent, radius) {
+            const position = agent?.bot?.entity?.position;
+            if (!position)
+                return 'Topography error: the bot has no position yet';
+            const params = {
+                x: Math.floor(position.x),
+                z: Math.floor(position.z),
+                radius: Number.isFinite(radius) ? radius : 2048
+            };
+            const dimension = getDimension(agent);
+            if (dimension)
+                params.dimension = dimension;
+            return runQuery('/overview', params, formatOverview, agent).then(text => pad(text));
         }
     }
 ];

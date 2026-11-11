@@ -14,7 +14,7 @@ for (let command of commandList) {
 }
 
 const TOPOGRAPHY_COMMANDS = new Set([
-    '!topography', '!area_composition', '!shoreline', '!recall', '!flatAreas', '!bridgeSpan', '!landforms'
+    '!topography', '!area_composition', '!shoreline', '!recall', '!flatAreas', '!bridgeSpan', '!landforms', '!overview'
 ]);
 
 function topographyDisabled(agent) {

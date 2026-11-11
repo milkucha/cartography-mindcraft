@@ -169,7 +169,7 @@ export class Prompter {
             prompt = prompt.replaceAll(
                 '$TOPO_GUIDE',
                 perceptionEnabled && isOverworld(this.agent)
-                    ? 'When a TOPOGRAPHY block is present, prefer it for nearby terrain and water before scanning. North is -Z, south is +Z. For highest/lowest ground or area/direction questions, use its highest ground, highest by direction, and built lines, or !area_composition. !topography is a 1D line profile for bridges and roads, not an area search.'
+                    ? 'When a TOPOGRAPHY block is present, prefer it for nearby terrain and water before scanning. North is -Z, south is +Z. For highest/lowest ground or area/direction questions, use its highest ground, highest by direction, and built lines, or !area_composition. !topography is a 1D line profile for bridges and roads, not an area search. For places beyond the TOPOGRAPHY block, or that you saw earlier, use !overview.'
                     : ''
             );
         }

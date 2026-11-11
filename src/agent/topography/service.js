@@ -290,6 +290,28 @@ export function formatLandformsLine(landforms) {
     return `landforms: ${parts.join('; ')}`;
 }
 
+const FAR_LABELS = { high_ground: 'high ground', water: 'water', built: 'built' };
+
+/** One compact line for the overview's far features (at most 3 items, at most 140 characters). */
+function formatFarLine(far) {
+    if (!Array.isArray(far) || far.length === 0)
+        return null;
+    const parts = far.slice(0, 3).map(item => {
+        if (!item)
+            return null;
+        const direction = DIRECTION_SHORT[item.direction] || item.direction || '';
+        const distance = Number.isFinite(item.distance) ? Math.round(item.distance) : '?';
+        const head = `${FAR_LABELS[item.kind] || item.kind || 'place'} ${distance} ${direction}`.trim();
+        return Number.isFinite(item.y) ? `${head} y=${item.y}` : head;
+    }).filter(Boolean);
+    if (parts.length === 0)
+        return null;
+    let text = `far (seen earlier): ${parts.join('; ')}`;
+    if (text.length > 140)
+        text = `${text.slice(0, 139)}…`;
+    return text;
+}
+
 /** Character cap for the block: opts.maxChars, else settings.topography_max_chars, else 1200. Read per call. */
 function resolveMaxChars(opts = {}) {
     for (const candidate of [opts?.maxChars, settings.topography_max_chars]) {
@@ -415,6 +437,12 @@ export function formatPerception(data, opts = {}) {
     if (landformsLine)
         block.add(landformsLine); // protected: no value, never dropped by trimming
 
+    const farLineEnabled = (opts?.farLine ?? settings.topography_far_line ?? true) !== false;
+    const farEntry = farLineEnabled ? (() => {
+        const text = formatFarLine(data.far);
+        return text ? block.add(text) : null;
+    })() : null;
+
     const surface = data.surface || {};
     const relief = Number.isFinite(surface.relief)
         ? surface.relief
@@ -463,6 +491,7 @@ export function formatPerception(data, opts = {}) {
     const heightRings = rings(heightEntries);
     const nearRingHeights = heightRings.length > 0 ? [heightRings.pop()] : [];
     block.rank([
+        farEntry,
         ...rings(waterEntries),
         ...innerWater,
         ...heightRings,
@@ -563,7 +592,9 @@ export async function fetchPerception(agent, opts = {}) {
             if (Array.isArray(settlements?.settlements) && settlements.settlements.length > 0)
                 data.settlements_nearby = settlements.settlements;
         }
-        const formatted = formatPerception(data);
+        const formatted = formatPerception(data, {
+            farLine: opts.farLine ?? agent?.prompter?.profile?.topography_far_line
+        });
         if (formatted)
             cache.set(key, { value: formatted, expiresAt: Date.now() + CACHE_TTL_MS });
         if (opts.debug) {
