@@ -120,14 +120,17 @@ is recorded but not required.
 
 ```powershell
 node probe/spike.mjs         # feed cost/payload/queue numbers
-node probe/live_checks.mjs   # L1-L4 on the flat world (Topo only)
+node probe/live_checks.mjs   # L1-L5 on the flat world (Topo only)
 ```
 
 `spike.mjs` joins two plain Mineflayer bots to the natural world with
 view-distance 16, each with its own `Feed`, against a service on `--name spike`,
 and reports serialise milliseconds and payload bytes per chunk, peak queue and
-drain time. `live_checks.mjs` checks a routed trip, an interrupt, service loss
-and an honest shore stop.
+drain time. `live_checks.mjs` checks a routed trip (L1), an interrupt (L2),
+service loss (L3), an honest shore stop (L4, 240 s; a longer `--l4-seconds`
+diagnostic is available) and the overview (L5: the P4 tour, then `/overview`
+west-water/north-high-ground, `agent=Nobody` empty, and the `!overview` command
+output at most 800 characters).
 
 ## Notes
 

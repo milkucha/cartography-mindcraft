@@ -30,9 +30,9 @@
       "target": {
         "x": 0,
         "y": -60,
-        "z": 120
+        "z": 200
       },
-      "command": "!goToCoordinates(0, -60, 120, 1)",
+      "command": "!goToCoordinates(0, -60, 200, 1)",
       "look": [],
       "timeout_s": 180
     },

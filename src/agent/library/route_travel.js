@@ -74,12 +74,21 @@ export function isFarTarget(bot, x, z) {
 
 /** Should this go through the router? (Gate only; the service may still decline.) */
 export function shouldRoute(agent, target) {
-    if (!routingEnabled(agent) || !isOverworld(agent)) return false;
+    const debug = cfg(agent, 'topography_debug', false);
+    const no = (why) => {
+        if (debug) console.log(`[route] shouldRoute=false (${why}) target=${target?.x},${target?.y},${target?.z}`);
+        return false;
+    };
+    if (!routingEnabled(agent)) return no('routing disabled');
+    if (!isOverworld(agent)) return no('not overworld');
     const pos = agent?.bot?.entity?.position;
-    if (!pos || !Number.isFinite(target?.x) || !Number.isFinite(target?.z)) return false;
-    if (hdist(pos.x, pos.z, target.x, target.z) < WAYPOINT_REACHED) return false;
+    if (!pos || !Number.isFinite(target?.x) || !Number.isFinite(target?.z)) return no('no position or coords');
+    if (hdist(pos.x, pos.z, target.x, target.z) < WAYPOINT_REACHED) return no('already there');
     if (target.y === null || target.y === undefined || !Number.isFinite(target.y)) return true;
-    return isFarTarget(agent.bot, target.x, target.z);
+    const loaded = agent.bot?.world?.getColumn?.(Math.floor(target.x) >> 4, Math.floor(target.z) >> 4);
+    const far = isFarTarget(agent.bot, target.x, target.z);
+    if (debug) console.log(`[route] shouldRoute=${far} target chunk (${Math.floor(target.x) >> 4},${Math.floor(target.z) >> 4}) loaded=${loaded === undefined ? 'undefined' : Boolean(loaded)}`);
+    return far;
 }
 
 // ---- service access ----

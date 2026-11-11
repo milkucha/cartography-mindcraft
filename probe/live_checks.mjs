@@ -235,6 +235,40 @@ async function l4() {
     }
 }
 
+async function l5() {
+    const { service, mc } = await prepare('P4', 'l5');
+    try {
+        const p4 = task('P4');
+        for (let i = 0; i < p4.tour.length; i++) {
+            const point = p4.tour[i];
+            server.command(`tp Topo ${point.x} ${point.y} ${point.z}`);
+            await settle(8000);
+            controller.chat(i === 0 ? 'This is the lake.' : 'This is the hill.');
+            await settle(15000);
+        }
+        const q = p4.question_point;
+        server.command(`tp Topo ${q.x} ${q.y} ${q.z}`);
+        await settle(8000);
+        await settleTopo('Topo', q);
+        const base = `http://127.0.0.1:${SERVICE_PORT}`;
+        const seen = (await httpJson(`${base}/overview?x=${q.x}&z=${q.z}&radius=2048&agent=Topo`)).body;
+        const nobody = (await httpJson(`${base}/overview?x=${q.x}&z=${q.z}&radius=2048&agent=Nobody`)).body;
+        const features = seen?.features ?? [];
+        const waterWest = features.some(f => f.kind === 'water' && f.direction === 'west');
+        const highNorth = features.some(f => f.kind === 'high_ground' && f.direction === 'north');
+        controller.chat('!overview(2048)');
+        await sleep(8000);
+        const executed = mc.log().split(/\r?\n/)
+            .filter(line => line.includes('Agent executed: !overview')).pop() || '';
+        const text = executed.split('and got:').slice(1).join('and got:').trim();
+        const length = text.length || null;
+        console.log(`L5 overview: features=${features.length} water_west=${waterWest} high_north=${highNorth} nobody_cells=${nobody?.cells?.length ?? '?'} command_chars=${length}`);
+        return waterWest && highNorth && (nobody?.cells?.length === 0) && length !== null && length <= 800;
+    } finally {
+        mc.stop(); kill(service.child); await settle(4000);
+    }
+}
+
 async function main() {
     server = await startServer(FLAT_DIR, {
         seed: world.seed, levelType: 'minecraft:flat', viewDistance: 6,
@@ -243,7 +277,7 @@ async function main() {
     controller = await join({ username: 'Probe' });
     const results = {};
     try {
-        for (const [id, fn] of [['L1', l1], ['L2', l2], ['L3', l3], ['L4', l4]]) {
+        for (const [id, fn] of [['L1', l1], ['L2', l2], ['L3', l3], ['L4', l4], ['L5', l5]]) {
             if (ONLY !== 'all' && !ONLY.split(',').map(x => x.trim()).includes(id)) continue;
             try { results[id] = await fn(); }
             catch (error) { results[id] = false; console.log(`${id}: ERROR ${error?.message || error}`); }

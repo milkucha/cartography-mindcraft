@@ -263,8 +263,10 @@ const worldDefinition = {
             description: 'Go north across the flat stream',
             world: 'flat',
             start: { x: 0, y: -60, z: 0 },
-            target: { x: 0, y: -60, z: 120 },
-            command: '!goToCoordinates(0, -60, 120, 1)',
+            // Deviation from the plan: z=120 lies inside the client's loaded view (view-distance 6),
+            // so shouldRoute() would never consult the router; 200 is beyond it. Fixture and timeout unchanged.
+            target: { x: 0, y: -60, z: 200 },
+            command: '!goToCoordinates(0, -60, 200, 1)',
             look: [],
             timeout_s: 180,
         },

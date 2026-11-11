@@ -64,10 +64,18 @@ scanning and storage. A save or the Fabric plugin can still be used as an option
    chunks.
 
 **On-demand commands:** `!topography`, `!area_composition`, `!landforms`, `!shoreline`,
-`!flatAreas`, `!bridgeSpan`, `!recall`. `$TOPOGRAPHY` is injected into the prompt (cap 1200
+`!flatAreas`, `!bridgeSpan`, `!recall`, `!overview`. `$TOPOGRAPHY` is injected into the prompt (cap 1200
 characters) and `/route` backs `!goToCoordinates` for far targets. Routing is **experimental and
 off by default** in the stage 1 release (`topography_routing: false`): in the probe it was not better
 than plain pathfinding across water.
+
+**Long-range overview:** the perception window covers about 128 blocks each way. `!overview` answers
+"what is out there" over everything the bot has seen within a radius of 256..4096 blocks (default
+2048): far water bodies, high ground, built areas, and terrain by compass direction. It is built from
+small per-chunk summaries, so it costs the same per prompt regardless of how much has been seen, and
+an agent's unloaded chunks are shown as when it last saw them. The `$TOPOGRAPHY` block also carries a
+one-line `far (seen earlier): water 400 W; high ground 350 N y=-51; built 600 NE` reminder (up to 3
+items); set `topography_far_line: false` to omit it. It is the first line dropped under the prompt cap.
 
 **What the bot can and cannot know:** only the Overworld, and only chunks it has loaded (the seen
 ledger). Anything else is "unexplored", never guessed; a chunk it has left is shown as it was when
@@ -77,7 +85,8 @@ save; without one it answers `unavailable`.
 **Settings (defaults in code):** `topography_enabled` (true), `topography_feed` (`bot` | `off`),
 `topography_perception` (true), `topography_routing` (false, experimental), `topography_debug`
 (false), `topography_render_chunks` (16), `topography_max_chars` (1200),
-`topography_perception_timeout_ms` (1500), `topography_token` (unset; also `TOPOGRAPHY_TOKEN`).
+`topography_perception_timeout_ms` (1500), `topography_far_line` (true), `topography_token` (unset;
+also `TOPOGRAPHY_TOKEN`).
 `topography_enabled: false` makes this branch behave as CE `develop`.
 
 **See:** `CONTRACT.md` in the umbrella repo for the HTTP interface, and `docs/PROBE_RELEASE.md`
