@@ -65,9 +65,10 @@ scanning and storage. A save or the Fabric plugin can still be used as an option
 
 **On-demand commands:** `!topography`, `!area_composition`, `!landforms`, `!shoreline`,
 `!flatAreas`, `!bridgeSpan`, `!recall`, `!overview`. `$TOPOGRAPHY` is injected into the prompt (cap 1200
-characters) and `/route` backs `!goToCoordinates` for far targets. Routing is **experimental and
-off by default** in the stage 1 release (`topography_routing: false`): in the probe it was not better
-than plain pathfinding across water.
+characters) and `/route` backs `!goToCoordinates` for far targets. Routing is **off by default**
+pending the maintainer's decision; the pre-publish probe's verdict is **ship on** (with routing on,
+Topo crossed the pre-seen lake in 44 s, 3/3, where plain Mindcraft arrived 0/3). W1 (a narrow stream)
+and W3 (a wide lake with the far side unseen) still fail for both agents.
 
 **Long-range overview:** the perception window covers about 128 blocks each way. `!overview` answers
 "what is out there" over everything the bot has seen within a radius of 256..4096 blocks (default
