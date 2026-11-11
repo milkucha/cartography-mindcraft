@@ -159,6 +159,24 @@ test('replans at every waypoint so newly seen terrain feeds in', async () => {
     assert.deepEqual(d2.goCalls.map(c => [c.x, c.z]), [[30, 40], [90, 0]]);
 });
 
+test('topography_debug logs exactly one [route] end line per trip (ok and hand-back)', async () => {
+    const lines = [];
+    const orig = console.log;
+    console.log = (...a) => { lines.push(a.join(' ')); };
+    try {
+        const ok = makeAgent({ profile: { topography_debug: true } });
+        await run(ok, { x: 100, y: 70, z: 0 }, makeDeps(ok, { fetchRoute: stepRoute() }));
+        const hb = makeAgent({ profile: { topography_debug: true }, health: HANDBACK.lowHealth });
+        await run(hb, { x: 300, y: 70, z: 0 }, makeDeps(hb, { fetchRoute: stepRoute() }));
+        const quiet = makeAgent();
+        await run(quiet, { x: 100, y: 70, z: 0 }, makeDeps(quiet, { fetchRoute: stepRoute() }));
+    } finally { console.log = orig; }
+    const ends = lines.filter(l => l.startsWith('[route] end '));
+    assert.equal(ends.length, 2);
+    assert.match(ends[0], /^\[route\] end status=ok code=- legs=3 walked=\d+$/);
+    assert.match(ends[1], /^\[route\] end status=partial code=handback legs=\d+ walked=\d+$/);
+});
+
 // ---- hand-back ----
 async function handBackScenario(agentOpts, depsFn, plan) {
     const agent = makeAgent(agentOpts);

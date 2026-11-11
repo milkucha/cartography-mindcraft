@@ -341,7 +341,14 @@ function clipResult(trip, text) {
  * `bot.output` (clipped to 500 chars by getBotOutputSummary), so the final text
  * is written there and also returned for tests and direct callers.
  */
+function logEnd(trip, status, code) {
+    if (cfg(trip.agent, 'topography_debug', false)) {
+        console.log(`[route] end status=${status} code=${code ?? '-'} legs=${trip.legs} walked=${round(trip.walked)}`);
+    }
+}
+
 function finish(trip, status, text, code) {
+    logEnd(trip, status, code);
     const clipped = clipResult(trip, String(text ?? ''));
     if (trip.bot) trip.bot.output = `${clipped}\n`;
     return { status, text: clipped, code };
@@ -353,7 +360,7 @@ function handBack(trip, status, code, why, extra = '') {
     const text = `Stopped on the way to (${round(trip.target.x)}, ${round(trip.target.z)}): ${why}. `
         + `Trip so far: ${trip.report()}. About ${left} blocks to go${extra ? `. ${extra}` : ''}. To resume, ${resumeHint(trip)}.`;
     // An interrupted action reports nothing on develop: no output, no experience log.
-    if (status === 'cancelled') return { status, text, code };
+    if (status === 'cancelled') { logEnd(trip, status, code); return { status, text, code }; }
     logTrip(trip, `trip towards (${round(trip.target.x)},${round(trip.target.z)}) stopped: ${why}; ${trip.report()}`);
     return finish(trip, status, text, code);
 }
