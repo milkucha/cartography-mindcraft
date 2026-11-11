@@ -347,7 +347,7 @@ try {
     natural = null;
 
     // ---- flat world: water boxes + hill ----
-    flat = await startServer(FLAT_DIR, { seed: '0', levelType: 'minecraft\\:flat', viewDistance: 6 });
+    flat = await startServer(FLAT_DIR, { seed: '0', levelType: 'minecraft\\:flat', viewDistance: 6, properties: { 'generate-structures': 'false' } });
     buildFlat(flat);
     flat.command('save-all flush');
     await sleep(6000);

@@ -41,15 +41,16 @@ export function prepareServer(dir, {
     viewDistance = 16,
     simulationDistance = 10,
     eulaAccepted = true,
+    properties = null,
 } = {}) {
     mkdirSync(dir, { recursive: true });
     const jar = path.join(dir, 'server.jar');
     if (!existsSync(jar))
         copyFileSync(jarPath(), jar);
     writeFileSync(path.join(dir, 'eula.txt'), `eula=${eulaAccepted ? 'true' : 'false'}\n`);
-    const properties = path.join(dir, 'server.properties');
-    if (!existsSync(properties)) {
-        writeFileSync(properties, [
+    const propertiesFile = path.join(dir, 'server.properties');
+    if (!existsSync(propertiesFile)) {
+        writeFileSync(propertiesFile, [
             `server-port=${port}`,
             'online-mode=false',
             'spawn-protection=0',
@@ -68,6 +69,14 @@ export function prepareServer(dir, {
             'level-name=world',
             'gamemode=creative',
         ].join('\n') + '\n');
+    }
+    if (properties) {
+        let text = readFileSync(propertiesFile, 'utf8');
+        for (const [key, value] of Object.entries(properties)) {
+            const line = new RegExp(`^${key}=.*$`, 'm');
+            text = line.test(text) ? text.replace(line, `${key}=${value}`) : `${text.trimEnd()}\n${key}=${value}\n`;
+        }
+        writeFileSync(propertiesFile, text);
     }
     return jar;
 }

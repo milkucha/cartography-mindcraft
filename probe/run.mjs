@@ -225,7 +225,7 @@ async function worldPosition(agentName) {
 
 async function waitForAgent(agentName, mc, start) {
     await waitFor(() => /spawned\./i.test(mc.log()), 120000, `${agentName} spawn log`);
-    await waitFor(() => controller.players[agentName]?.entity, 30000, `${agentName} in world`);
+    await waitFor(async () => (await worldPosition(agentName)) !== null, 30000, `${agentName} in world`);
     // Player data persists between runs: put the agent at the start and move the
     // controller far away (spectator, no chunk loading near the task).
     server.command('gamemode spectator Probe');
@@ -535,6 +535,7 @@ async function main() {
             seed: world.seed,
             levelType: config.level_type,
             viewDistance: config.view_distance,
+            properties: worldKey === 'flat' ? { 'generate-structures': 'false' } : null,
         });
         console.log(`server up: ${worldKey} (${config.dir}); build=${BUILD} feed=${FEED} runs=${RUNS}`);
         try {

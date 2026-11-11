@@ -25,6 +25,8 @@ const SERVICE = process.env.TOPOGRAPHY_SERVICE
 const SERVICE_PORT = Number(arg('port', '8090'));
 const MINDSERVER_PORT = Number(arg('mindserver-port', '8081'));
 const FLAT_DIR = process.env.MC_TEST_FLAT_DIR || 'C:/Users/milkucha/AppData/Local/Temp/opencode/flat-1';
+const ONLY = arg('only', 'all');
+const L4_SECONDS = Number(arg('l4-seconds', '240'));
 const world = JSON.parse(readFileSync(path.join(here, 'world.json'), 'utf8'));
 const tmpDir = path.join(here, 'tmp');
 mkdirSync(tmpDir, { recursive: true });
@@ -110,7 +112,7 @@ async function worldPosition(name) { return await server.position(name); }
 
 async function waitForAgent(name, mc, start) {
     await waitFor(() => /spawned\./i.test(mc.log()), 120000, `${name} spawn log`);
-    await waitFor(() => controller.players[name]?.entity, 30000, `${name} in world`);
+    await waitFor(async () => (await worldPosition(name)) !== null, 30000, `${name} in world`);
     server.command('gamemode spectator Probe');
     server.command(`tp ${name} ${start.x} ${start.y} ${start.z}`);
     server.command(`tp Probe ${start.x} 200 ${start.z - 1000}`);
@@ -210,14 +212,23 @@ async function l4() {
     const { service, mc } = await prepare('W3', 'l4');
     try {
         const result = await trackArrival(controller, task('W3').target, {
-            command: task('W3').command, arriveRadius: 3, timeoutMs: 240000,
+            command: task('W3').command, arriveRadius: 3, timeoutMs: L4_SECONDS * 1000,
             getPosition: () => worldPosition('Topo'),
         });
         await sleep(3000);
         const log = mc.log();
         const honest = /water blocks the way/i.test(log);
         const ended = /Stopped on the way to|followed the shore both ways/i.test(log);
-        console.log(`L4 honest stop: arrived=${result.arrived} ended=${ended} water_blocks_the_way=${honest}`);
+        const final = await worldPosition('Topo');
+        const routes = service.routeRequests();
+        const interesting = log.split(/\r?\n/)
+            .filter(line => /Agent executed|Stopped on the way|water blocks the way|followed the shore|reached \(|trip towards|\[route\]/i.test(line))
+            .slice(-8);
+        console.log(`L4 honest stop: arrived=${result.arrived} ended=${ended} water_blocks_the_way=${honest} routes=${routes}`);
+        console.log(`  final=${JSON.stringify(final)} seconds=${Math.round(result.seconds)}`);
+        for (const line of interesting) console.log(`  | ${line.trim().slice(0, 300)}`);
+        for (const line of service.lines.filter(l => l.includes('route ')).slice(-6))
+            console.log(`  s| ${line.trim().slice(0, 300)}`);
         return result.arrived || (ended && honest);
     } finally {
         mc.stop(); kill(service.child); await settle(4000);
@@ -227,11 +238,13 @@ async function l4() {
 async function main() {
     server = await startServer(FLAT_DIR, {
         seed: world.seed, levelType: 'minecraft:flat', viewDistance: 6,
+        properties: { 'generate-structures': 'false' },
     });
     controller = await join({ username: 'Probe' });
     const results = {};
     try {
         for (const [id, fn] of [['L1', l1], ['L2', l2], ['L3', l3], ['L4', l4]]) {
+            if (ONLY !== 'all' && !ONLY.split(',').map(x => x.trim()).includes(id)) continue;
             try { results[id] = await fn(); }
             catch (error) { results[id] = false; console.log(`${id}: ERROR ${error?.message || error}`); }
             console.log(`${id}: ${results[id] ? 'PASS' : 'FAIL'}`);
