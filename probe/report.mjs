@@ -60,7 +60,8 @@ function navReport(recs, directory) {
     const tasksFile = path.join(here, 'nav_tasks.json');
     lines.push('', '## Route facts', '');
     if (existsSync(tasksFile)) {
-        const raw = JSON.parse(readFileSync(tasksFile, 'utf8'));
+        const file = JSON.parse(readFileSync(tasksFile, 'utf8'));
+        const raw = file && !Array.isArray(file) && file.tasks ? file.tasks : file;
         const list = Array.isArray(raw) ? raw : Object.entries(raw).map(([id, t]) => ({ id, ...t }));
         lines.push('| Task | Class | Straight | Longest water | Total water | Detour |', '|---|---|---|---|---|---|');
         for (const t of list) lines.push(`| ${t.id} | ${t.class ?? '-'} | ${f(t.straight_blocks)} | ${f(t.longest_water_blocks)} | ${f(t.total_water_blocks)} | ${f(t.detour_blocks)} |`);
