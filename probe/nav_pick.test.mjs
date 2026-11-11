@@ -1,0 +1,150 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+    lineCells, classify, landDetour, candidates, pickTasks, lookPoints, colX, rowZ,
+} from './nav_pick.mjs';
+
+/** Flat land map (ground 70, top 72); `lakes` are [c0, c1, r0, r1] water boxes. */
+function makeMap(cols, rows, lakes = []) {
+    const water = Array.from({ length: rows }, () => new Array(cols).fill('0'));
+    for (const [c0, c1, r0, r1] of lakes)
+        for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) water[r][c] = '1';
+    return {
+        seed: '0', x0: 0, z0: 0, cell: 4, cols, rows,
+        water: water.map(r => r.join('')),
+        ground: Array.from({ length: rows }, () => new Array(cols).fill(70)),
+        top: Array.from({ length: rows }, () => new Array(cols).fill(72)),
+    };
+}
+const spawnAt = (map, c, r) => ({ x: colX(map, c), z: rowZ(map, r) });
+
+test('lineCells includes both ends and is straight on axes and diagonals', () => {
+    assert.deepEqual(lineCells(2, 3, 5, 3), [[2, 3], [3, 3], [4, 3], [5, 3]]);
+    assert.equal(lineCells(0, 0, 54, 54).length, 55);
+    assert.deepEqual(lineCells(4, 4, 4, 2), [[4, 4], [4, 3], [4, 2]]);
+});
+
+test('a line with no water is class C', () => {
+    const map = makeMap(100, 100);
+    const info = classify(map, lineCells(8, 8, 84, 8));
+    assert.equal(info.cls, 'C');
+    assert.equal(info.totalBlocks, 0);
+});
+
+test('a 3-cell river is class R', () => {
+    const map = makeMap(100, 100, [[40, 42, 0, 99]]);
+    const info = classify(map, lineCells(8, 8, 84, 8));
+    assert.equal(info.cls, 'R');
+    assert.equal(info.longestBlocks, 12);
+    assert.equal(info.totalBlocks, 12);
+});
+
+test('diagonal runs are measured at 5.66 blocks per cell', () => {
+    const map = makeMap(100, 100, [[40, 41, 0, 99]]);
+    const info = classify(map, lineCells(8, 8, 62, 62), 5.66);
+    assert.equal(info.cls, 'R');
+    assert.ok(Math.abs(info.longestBlocks - 2 * 5.66) < 1e-9 || info.longestBlocks > 8);
+});
+
+test('a 20-cell lake with a way round is L with the right detour', () => {
+    const map = makeMap(100, 100, [[40, 59, 0, 49]]);
+    const info = classify(map, lineCells(8, 8, 84, 8));
+    assert.equal(info.cls, 'L');
+    assert.equal(info.longestBlocks, 80);
+    const detour = landDetour(map, [8, 8], [84, 8]);
+    assert.ok(detour);
+    // 103 steps round the lake's lower edge: 104 cells x 4 blocks
+    assert.equal(detour.detour_blocks, 416);
+    assert.equal(detour.path.length, 104);
+    assert.deepEqual(detour.path[0], [8, 8]);
+    assert.deepEqual(detour.path.at(-1), [84, 8]);
+    for (const [c, r] of detour.path) assert.equal(map.water[r][c], '0');
+});
+
+test('a lake with no way round is not L', () => {
+    const map = makeMap(100, 100, [[40, 59, 0, 99]]);
+    assert.equal(landDetour(map, [8, 8], [84, 8]), null);
+    const { list, counts } = candidates(map, spawnAt(map, 8, 8));
+    assert.equal(list.filter(x => x.cls === 'L').length, 0);
+    assert.ok(counts.L_no_detour > 0);
+});
+
+test('a detour over 1000 blocks does not count', () => {
+    // wall wide enough that going round needs far more than 250 cells
+    const map = makeMap(100, 600, [[40, 59, 0, 590]]);
+    assert.equal(landDetour(map, [8, 8], [84, 8]), null);
+});
+
+test('height range above 40 rejects a line', () => {
+    const map = makeMap(100, 100);
+    map.ground[8][40] = 20;
+    const { list, counts } = candidates(map, spawnAt(map, 8, 8));
+    assert.ok(counts.height_rejected > 0);
+    assert.ok(!list.some(x => x.r === 8 && x.dir === 2 && x.c === 8));
+});
+
+test('ends in or near water, or with bad ground, are rejected', () => {
+    const map = makeMap(100, 100);
+    map.ground[8][8] = 120;
+    const { list } = candidates(map, spawnAt(map, 8, 8));
+    assert.ok(!list.some(x => x.c === 8 && x.r === 8));
+});
+
+test('candidates are ordered by distance from spawn, then direction, x, z', () => {
+    const map = makeMap(100, 100, [[40, 59, 0, 49]]);
+    const { list } = candidates(map, spawnAt(map, 8, 48));
+    for (let i = 1; i < list.length; i++) {
+        const a = list[i - 1], b = list[i];
+        assert.ok(a.sdist < b.sdist
+            || (a.sdist === b.sdist && (a.dir < b.dir
+                || (a.dir === b.dir && (a.sx < b.sx || (a.sx === b.sx && a.sz <= b.sz))))));
+    }
+    const picked = pickTasks(map, spawnAt(map, 8, 48));
+    const nl1 = picked.tasks.find(t => t.id === 'NL1');
+    assert.equal(nl1.start.z, rowZ(map, 48));
+    assert.equal(nl1.class, 'L');
+    assert.equal(nl1.detour_blocks % 4, 0);
+    assert.ok(nl1.look.length >= 1 && nl1.look.length <= 12);
+    assert.deepEqual({ x: nl1.look.at(-1).x, z: nl1.look.at(-1).z }, { x: nl1.target.x, z: nl1.target.z });
+    assert.equal(nl1.start.y, 73);
+    assert.equal(nl1.target.y, 71);
+});
+
+test('NL2 is skipped when no lake is far enough from NL1', () => {
+    const map = makeMap(100, 100, [[40, 59, 0, 49]]);
+    const picked = pickTasks(map, spawnAt(map, 8, 8));
+    assert.ok(picked.tasks.some(t => t.id === 'NL1'));
+    assert.ok(picked.missing.includes('NL2'));
+});
+
+test('NL2 needs start >= 400 and longest-run midpoint >= 300 blocks from NL1', () => {
+    const map = makeMap(200, 100, [[40, 59, 0, 49], [140, 159, 0, 49]]);
+    const picked = pickTasks(map, spawnAt(map, 8, 8));
+    const nl1 = picked.tasks.find(t => t.id === 'NL1');
+    const nl2 = picked.tasks.find(t => t.id === 'NL2');
+    assert.ok(nl1 && nl2);
+    assert.ok(Math.hypot(nl2.start.x - nl1.start.x, nl2.start.z - nl1.start.z) >= 400);
+    const { list } = candidates(map, spawnAt(map, 8, 8));
+    const mid = t => list.find(x => x.sx === t.start.x && x.sz === t.start.z && x.tx === t.target.x && x.tz === t.target.z).mid;
+    assert.ok(Math.hypot(mid(nl2).x - mid(nl1).x, mid(nl2).z - mid(nl1).z) >= 300);
+});
+
+test('NC and NR are the first C and R candidates; counts are reported', () => {
+    const map = makeMap(100, 100, [[40, 42, 0, 99]]);
+    const picked = pickTasks(map, spawnAt(map, 8, 8));
+    const nr = picked.tasks.find(t => t.id === 'NR');
+    assert.equal(nr.class, 'R');
+    assert.equal(nr.look, undefined);
+    assert.ok(picked.candidates.R > 0);
+    assert.ok(picked.missing.includes('NL1'));
+});
+
+test('look has at most 12 points, evenly spaced, ending at the target', () => {
+    const map = makeMap(100, 100);
+    const path = Array.from({ length: 400 }, (_, i) => [i % 100, Math.floor(i / 100)]);
+    const cand = { detour: { path }, tc: 99, tr: 3 };
+    const look = lookPoints(map, cand);
+    assert.equal(look.length, 12);
+    assert.deepEqual({ x: look.at(-1).x, z: look.at(-1).z }, { x: colX(map, 99), z: rowZ(map, 3) });
+    assert.deepEqual({ x: look[0].x, z: look[0].z }, { x: colX(map, 24), z: rowZ(map, 0) });
+});

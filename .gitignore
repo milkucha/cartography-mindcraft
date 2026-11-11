@@ -33,3 +33,4 @@ site/
 probe/tmp/
 probe/results/
 probe/*.log
+probe/natural_map.json
