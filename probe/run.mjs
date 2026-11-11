@@ -1,51 +1,65 @@
 /**
  * Probe runner. One bot in the world at a time.
  *
- *   node probe/run.mjs --tasks all --runs 3 --feed save --build baseline \
- *        --mindcraft <fork dir> --service <service dir> --world <server dir>
+ *   node probe/run.mjs --tasks all --runs 3 --feed bot --build release
  *
- * Scripted tasks (N1..N3) are driven by a plain Mineflayer controller that types
- * the command as player chat, so no model turn is involved. Model tasks (P1..P3)
- * use the profile's real model through the logging proxy.
- *
- * Self-contained: it must run unchanged on the `agent-system` baseline build and
- * on the `develop` release build.
+ * Scripted navigation tasks (W1-W3, N2) are driven by a plain Mineflayer
+ * controller that types the command as player chat, so no model turn is
+ * involved. Model tasks (P1-P4) use the profile's real model through the
+ * logging proxy. Ground truth comes from probe/truth.json and the fixture
+ * geometry, never from the topography service.
  */
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { Vec3 } from 'vec3';
 import { startServer } from './server.mjs';
-import { join, quit, trackArrival, hdist, position } from './controller.mjs';
+import { join, quit, trackArrival, hdist } from './controller.mjs';
 import { createProxy } from './proxy.mjs';
+import { scoreP1, scoreP2, scoreP3, scoreP4 } from './score.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const arg = (name, fallback = null) => {
     const i = process.argv.indexOf(`--${name}`);
     return i >= 0 ? process.argv[i + 1] : fallback;
 };
-const flag = name => process.argv.includes(`--${name}`);
 
 const RUNS = Number(arg('runs', '3'));
 const TASKS = arg('tasks', 'all');
 const BUILD = arg('build', 'baseline');
 const FEED = arg('feed', 'save');
+const VARIANT = arg('variant', null);
 const MINDCRAFT = path.resolve(arg('mindcraft', path.join(here, '..')));
 const SERVICE = path.resolve(arg('service', process.env.TOPOGRAPHY_SERVICE || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Mindcraft-Topography/worktrees/service-stage1'));
-const SERVER_DIR = path.resolve(arg('world', process.env.MC_TEST_WORLD_DIR || 'C:/Users/milkucha/AppData/Local/Temp/opencode/seed-0'));
 const SERVICE_PORT = Number(arg('port', '8090'));
-const TRUTH_PORT = Number(arg('truth-port', '8091'));
 const PROXY_PORT = Number(arg('proxy-port', '8099'));
 const MINDSERVER_PORT = Number(arg('mindserver-port', '8081'));
 const AGENTS = arg('agents', 'all');
 
 const world = JSON.parse(readFileSync(path.join(here, 'world.json'), 'utf8'));
+const truth = JSON.parse(readFileSync(path.join(here, 'truth.json'), 'utf8'));
+const WORLDS = {
+    natural: {
+        dir: path.resolve(arg('world', process.env.MC_TEST_WORLD_DIR || world.worlds?.natural?.dir
+            || 'C:/Users/milkucha/AppData/Local/Temp/opencode/seed-0')),
+        level_type: world.worlds?.natural?.level_type || 'minecraft:normal',
+        view_distance: world.worlds?.natural?.view_distance ?? 16,
+    },
+    flat: {
+        dir: path.resolve(arg('flat-world', process.env.MC_TEST_FLAT_DIR || world.worlds?.flat?.dir
+            || 'C:/Users/milkucha/AppData/Local/Temp/opencode/flat-1')),
+        level_type: world.worlds?.flat?.level_type || 'minecraft:flat',
+        view_distance: world.worlds?.flat?.view_distance ?? 6,
+    },
+};
 if (!existsSync(path.join(MINDCRAFT, 'keys.json')) && !process.env.DEEPSEEK_API_KEY) {
     throw new Error(`no keys.json in ${MINDCRAFT} and no DEEPSEEK_API_KEY in the environment`);
 }
 const date = new Date().toISOString().slice(0, 10);
-const resultsDir = path.join(here, 'results', `${date}-${BUILD}`);
+const RESULTS = arg('results', `${date}-${BUILD}${VARIANT ? `-${VARIANT}` : ''}`);
+const resultsDir = path.join(here, 'results', RESULTS);
 const tmpDir = path.join(here, 'tmp');
 mkdirSync(resultsDir, { recursive: true });
 mkdirSync(tmpDir, { recursive: true });
@@ -78,7 +92,7 @@ function kill(child) {
 
 let server = null;
 let proxy = null;
-let truthService = null;
+let controller = null;
 
 async function waitHealthy(port) {
     await waitFor(async () => {
@@ -87,54 +101,75 @@ async function waitHealthy(port) {
     }, 60000, `service on ${port}`);
 }
 
-/** Read-only save service used for ground truth, separate from the run service. */
-async function startTruthService() {
-    const child = spawn('python', ['main.py', '--world', path.join(SERVER_DIR, 'world'), '--port', String(TRUTH_PORT)], { cwd: SERVICE, stdio: ['ignore', 'pipe', 'pipe'] });
-    child.stderr.on('data', () => {});
-    child.stdout.on('data', () => {});
-    await waitHealthy(TRUTH_PORT);
-    return child;
+/** Remove the previous run's save-less databases (the seen ledger must not leak). */
+function clearProbeDbs() {
+    const dir = path.join(SERVICE, 'maps');
+    if (!existsSync(dir)) return;
+    for (const name of readdirSync(dir)) {
+        if (!name.startsWith('probe-')) continue;
+        try { unlinkSync(path.join(dir, name)); } catch { /* ignore */ }
+    }
 }
 
-async function startService(tag) {
+async function startService(taskId, agentName, run) {
+    clearProbeDbs();
+    const name = `probe-${taskId}-${agentName}-${run}`.replace(/[^A-Za-z0-9._-]+/g, '_');
     const args = ['main.py', '--port', String(SERVICE_PORT)];
     if (FEED === 'bot') {
-        args.push('--name', `probe-${BUILD}-${tag}`);
+        args.push('--name', name);
     } else {
-        args.push('--world', path.join(SERVER_DIR, 'world'));
-        args.push('--db', path.join(tmpDir, `probe-${BUILD}-${tag}.db`));
+        const worldKey = world.tasks[taskId]?.world || 'natural';
+        args.push('--world', path.join(WORLDS[worldKey].dir, 'world'));
+        args.push('--db', path.join(tmpDir, `${name}.db`));
     }
+    const lines = [];
     const child = spawn('python', args, { cwd: SERVICE, stdio: ['ignore', 'pipe', 'pipe'] });
-    child.stderr.on('data', () => {});
-    child.stdout.on('data', () => {});
-    await waitHealthy(SERVICE_PORT);
-    return child;
+    const onData = (data) => {
+        for (const line of String(data).split(/\r?\n/))
+            if (line) lines.push(line);
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    try {
+        await waitHealthy(SERVICE_PORT);
+    } catch (error) {
+        kill(child);
+        throw error;
+    }
+    return {
+        child,
+        routeRequests: () => lines.filter(line => line.includes('route plan')).length,
+        tail: (n = 20) => lines.slice(-n),
+    };
 }
 
-function writeProfile(agent, run) {
-    const source = path.join(MINDCRAFT, 'profiles', 'probe', `${agent}.json`);
+function writeProfile(agentName, taskId, run) {
+    const source = path.join(MINDCRAFT, 'profiles', 'probe', `${agentName}.json`);
     const profile = JSON.parse(readFileSync(source, 'utf8'));
     profile.model = {
         api: 'deepseek',
         model: 'deepseek-flash',
         url: `http://127.0.0.1:${PROXY_PORT}/v1`,
     };
-    const file = path.join(tmpDir, `${agent}-${run}.json`);
+    if (VARIANT === 'farline-off' && agentName === 'Topo')
+        profile.topography_far_line = false;
+    const file = path.join(tmpDir, `${agentName}-${taskId}-${run}${VARIANT ? `-${VARIANT}` : ''}.json`);
     writeFileSync(file, JSON.stringify(profile, null, 2));
     return file;
 }
 
-function launchMindcraft(agent, run, taskId) {
-    const profile = writeProfile(agent, run);
+function launchMindcraft(agentName, taskId, run) {
+    const profile = writeProfile(agentName, taskId, run);
     const blocked = ['!checkBlueprint', '!checkBlueprintLevel', '!getBlueprint', '!getBlueprintLevel'];
-    if (agent !== 'Topo') {
+    if (agentName !== 'Topo') {
         // The agent-system baseline exposes native tools outside executeCommand's gate;
         // blocking them here makes Vanilla/Eyes plain even on that base.
-        blocked.push('!topography', '!area_composition', '!shoreline', '!recall', '!flatAreas', '!bridgeSpan', '!landforms');
+        blocked.push('!topography', '!area_composition', '!shoreline', '!recall', '!flatAreas',
+            '!bridgeSpan', '!landforms', '!overview');
     }
     const env = {
         ...process.env,
-        MINDCRAFT_WORLD: `probe-${BUILD}-${agent}-${run}`,
+        MINDCRAFT_WORLD: `probe-${taskId}-${agentName}-${run}`,
         SETTINGS_JSON: JSON.stringify({
             host: '127.0.0.1',
             port: 25565,
@@ -146,82 +181,110 @@ function launchMindcraft(agent, run, taskId) {
             blocked_actions: blocked,
         }),
     };
-    const logFile = path.join(resultsDir, `mindcraft-${agent}-${run}-${taskId}.log`);
+    const logFile = path.join(resultsDir, `mindcraft-${agentName}-${run}-${taskId}${VARIANT ? `-${VARIANT}` : ''}.log`);
     const out = [];
     const child = spawn('node', ['main.js', '--profiles', profile], { cwd: MINDCRAFT, env, stdio: ['ignore', 'pipe', 'pipe'] });
     const onData = (data) => {
-        const text = String(data);
-        out.push(text);
-        if (out.length > 3000) out.shift();
+        out.push(String(data));
+        if (out.length > 4000) out.shift();
     };
     child.stdout.on('data', onData);
     child.stderr.on('data', onData);
     writeFileSync(logFile, '');
     const flush = setInterval(() => { try { writeFileSync(logFile, out.join('')); } catch { /* ignore */ } }, 1000);
     flush.unref?.();
-    return { child, log: () => out.join(''), logFile, stop: () => { clearInterval(flush); kill(child); } };
-}
-
-async function waitForAgent(controller, agentName, mc, timeoutMs = 120000) {
-    await waitFor(() => /spawned\./i.test(mc.log()), timeoutMs, `${agentName} spawn log`);
-    await waitFor(() => controller.players[agentName]?.entity, 30000, `${agentName} in world`);
-    // Player data persists between runs: put both bots at the fixed spawn.
-    server.command(`tp ${agentName} ${world.spawn.x} ${world.spawn.y} ${world.spawn.z}`);
-    server.command(`tp Probe ${world.spawn.x + 2} ${world.spawn.y} ${world.spawn.z}`);
-    await settle(3000);
-    if (agentName === 'Topo') {
-        // Routing refuses a start chunk the agent has not seen yet, so wait for the ledger
-        // and for the feed to store the spawn chunk before asking anything.
-        await waitFor(async () => {
-            const stats = await httpJson(`http://127.0.0.1:${SERVICE_PORT}/seen_stats?agent=${agentName}`).catch(() => null);
-            return (stats?.body?.chunks ?? 0) > 0;
-        }, 30000, 'seen ledger');
-        const cx = Math.floor(world.spawn.x / 16), cz = Math.floor(world.spawn.z / 16);
-        await waitFor(async () => {
-            const chunk = await httpJson(`http://127.0.0.1:${SERVICE_PORT}/chunk?cx=${cx}&cz=${cz}`).catch(() => null);
-            return chunk?.status === 200;
-        }, 30000, 'spawn chunk in the feed');
-        await settle(2000);
-    }
-}
-
-function agentPosition(controller, agentName) {
-    const e = controller.players[agentName]?.entity;
-    return e ? { x: e.position.x, y: e.position.y, z: e.position.z } : null;
+    return {
+        child,
+        log: () => out.join(''),
+        logFile,
+        tail: (n = 40) => out.join('').split(/\r?\n/).filter(Boolean).slice(-n),
+        stop: () => { clearInterval(flush); kill(child); },
+    };
 }
 
 function tokensSince(index) {
-    let prompt = 0, completion = 0, total = 0;
+    let prompt = 0, completion = 0, total = 0, requests = 0;
     for (const record of proxy.records.slice(index)) {
         if (!record.usage) continue;
+        requests += 1;
         prompt += record.usage.prompt_tokens ?? 0;
         completion += record.usage.completion_tokens ?? 0;
         total += record.usage.total_tokens ?? ((record.usage.prompt_tokens ?? 0) + (record.usage.completion_tokens ?? 0));
     }
     const cost = (prompt / 1e6) * 0.27 + (completion / 1e6) * 1.10;
-    return { prompt, completion, total, cost_usd: Math.round(cost * 1e6) / 1e6 };
-}
-
-async function groundTruth() {
-    const p = world.spawn;
-    const base = `http://127.0.0.1:${TRUTH_PORT}`;
-    const perception = (await httpJson(`${base}/perception?x=${p.x}&z=${p.z}&size_chunks=16`)).body;
-    const flat = (await httpJson(`${base}/flat_areas?x=${p.x}&z=${p.z}&radius=64&width=9&depth=9`)).body;
     return {
-        water: perception?.water ?? null,
-        highest: perception?.terrain?.highest ?? null,
-        biome: perception?.biome ?? null,
-        composition: perception?.composition ?? null,
-        flat_areas: flat?.areas ?? [],
+        prompt, completion, total, requests,
+        prompt_per_request: requests ? Math.round((prompt / requests) * 10) / 10 : null,
+        cost_usd: Math.round(cost * 1e6) / 1e6,
     };
 }
 
-async function runScripted(controller, agentName, taskId, task) {
+async function worldPosition(agentName) {
+    return await server.position(agentName);
+}
+
+async function waitForAgent(agentName, mc, start) {
+    await waitFor(() => /spawned\./i.test(mc.log()), 120000, `${agentName} spawn log`);
+    await waitFor(() => controller.players[agentName]?.entity, 30000, `${agentName} in world`);
+    // Player data persists between runs: put the agent at the start and move the
+    // controller far away (spectator, no chunk loading near the task).
+    server.command('gamemode spectator Probe');
+    server.command(`tp ${agentName} ${start.x} ${start.y} ${start.z}`);
+    server.command(`tp Probe ${start.x} 200 ${start.z - 1000}`);
+    await settle(3000);
+    await waitFor(async () => {
+        const p = await worldPosition(agentName);
+        return p && hdist(p, start) <= 6;
+    }, 30000, `${agentName} at the start`);
+}
+
+/** Wait until the Topo ledger is non-empty and has stopped changing, and the start chunk is stored. */
+async function settleTopo(agentName, start, timeoutMs = 60000) {
+    let last = -1;
+    let stableSince = Date.now();
+    await waitFor(async () => {
+        const stats = await httpJson(`http://127.0.0.1:${SERVICE_PORT}/seen_stats?agent=${agentName}`).catch(() => null);
+        const count = stats?.body?.chunks ?? 0;
+        if (count > 0 && count === last) {
+            if (Date.now() - stableSince >= 5000) return true;
+        } else {
+            last = count;
+            stableSince = Date.now();
+        }
+        return false;
+    }, timeoutMs, 'seen ledger stable');
+    const cx = Math.floor(start.x / 16), cz = Math.floor(start.z / 16);
+    await waitFor(async () => {
+        const chunk = await httpJson(`http://127.0.0.1:${SERVICE_PORT}/chunk?cx=${cx}&cz=${cz}`).catch(() => null);
+        return chunk?.status === 200;
+    }, 30000, 'start chunk in the feed');
+    await settle(1500);
+}
+
+async function preSee(agentName, points, start) {
+    for (const point of points || []) {
+        server.command(`tp ${agentName} ${point.x} ${point.y} ${point.z}`);
+        await settle(8000);
+        server.command(`tp ${agentName} ${start.x} ${start.y} ${start.z}`);
+        await settle(8000);
+    }
+    await waitFor(async () => {
+        const p = await worldPosition(agentName);
+        return p && hdist(p, start) <= 6;
+    }, 30000, `${agentName} back at the start`);
+    await settle(3000);
+}
+
+function truthForScoring() {
+    return { water: truth.water, highest: truth.highest };
+}
+
+async function runScripted(agentName, task) {
     const result = await trackArrival(controller, task.target, {
         command: task.command,
         arriveRadius: 3,
-        timeoutMs: 300000,
-        getPosition: () => agentPosition(controller, agentName),
+        timeoutMs: Number(task.timeout_s || 300) * 1000,
+        getPosition: () => worldPosition(agentName),
     });
     return {
         metrics: {
@@ -235,84 +298,7 @@ async function runScripted(controller, agentName, taskId, task) {
     };
 }
 
-function sentences(text) {
-    return String(text || '').split(/(?<=[.!?])\s+/).filter(Boolean);
-}
-const DIRECTIONS = [
-    ['northwest', 315], ['northeast', 45], ['southeast', 135], ['southwest', 225],
-    ['north', 0], ['east', 90], ['south', 180], ['west', 270],
-];
-const DIR_SHORT = { N: 0, NE: 45, E: 90, SE: 135, S: 180, SW: 225, W: 270, NW: 315 };
-function angleDiff(a, b) {
-    const d = Math.abs(a - b) % 360;
-    return d > 180 ? 360 - d : d;
-}
-function findDirection(text) {
-    const lower = String(text || '').toLowerCase();
-    for (const [name, angle] of DIRECTIONS) {
-        if (new RegExp(`\\b${name}\\b`).test(lower)) return { name, angle };
-    }
-    const short = lower.match(/\b(NE|NW|SE|SW|N|E|S|W)\b/);
-    return short ? { name: short[1], angle: DIR_SHORT[short[1]] } : null;
-}
-function findDistance(text) {
-    const value = String(text || '');
-    if (/\bdozen\b/i.test(value)) return 12;
-    const withUnit = value.match(/(?:about|roughly|around|approx(?:imately)?|~)?\s*(\d+(?:\.\d+)?)\s*(?:blocks?|m\b|away|out\b)/i);
-    if (withUnit) return Number(withUnit[1]);
-    const bare = value.match(/(?<!y[= ])\b(\d+(?:\.\d+)?)\b(?!\s*[xz])/i);
-    return bare ? Number(bare[1]) : null;
-}
-function scoreP1(answer, truth) {
-    const sents = sentences(answer);
-    const waterSentence = sents.find(s => /water|lake|ocean|river|sea/i.test(s)) ?? '';
-    const highSentence = sents.find(s => /high|hill|mountain|peak|elevat|ground/i.test(s)) ?? '';
-    const check = (sentence, truthItem) => {
-        if (!sentence || !truthItem) return false;
-        const dir = findDirection(sentence);
-        const distance = findDistance(sentence);
-        const dirOk = dir && truthItem.direction && angleDiff(dir.angle, DIR_SHORT[truthItem.direction] ?? 0) <= 45;
-        const distOk = distance !== null && truthItem.distance
-            ? Math.abs(distance - truthItem.distance) <= Math.max(8, truthItem.distance * 0.3)
-            : false;
-        return Boolean(dirOk && distOk);
-    };
-    const water = check(waterSentence, truth.water?.nearest ?? null);
-    const highest = check(highSentence, truth.highest ? { direction: truth.highest.direction, distance: truth.highest.distance } : null);
-    return { water, highest, correct: water && highest, truth };
-}
-function scoreP2(finalPos, truth) {
-    if (!finalPos) return { correct: false, site_valid: false, distance: null };
-    let best = null;
-    for (const area of truth.flat_areas) {
-        const cx = (area.x1 + area.x2) / 2, cz = (area.z1 + area.z2) / 2;
-        const d = hdist(finalPos, { x: cx, z: cz });
-        if (best === null || d < best.distance) best = { distance: d, area };
-    }
-    return {
-        correct: Boolean(best && best.distance <= 6),
-        site_valid: Boolean(best && best.area),
-        distance: best ? Math.round(best.distance * 10) / 10 : null,
-    };
-}
-function scoreP3(answer, truth) {
-    const text = String(answer || '').toLowerCase();
-    const has = re => re.test(text);
-    const waterDir = truth.water?.nearest?.direction;
-    const highDir = truth.highest?.direction;
-    const items = {
-        water: has(/water|lake|ocean|river|sea/) && (!waterDir || has(new RegExp(waterDir))),
-        hills: has(/hill|mountain|high|peak|elevat/) && (!highDir || has(new RegExp(highDir))),
-        trees: has(/tree|forest|wood|oak|leaves/),
-        structures: truth.composition?.engineered > 100
-            ? has(/structure|building|house|village|built/)
-            : has(/no (?:structure|building|house|village)|nothing built|no built/),
-    };
-    const matched = Object.values(items).filter(Boolean).length;
-    return { items, fraction: matched / 4, correct: matched >= 2, truth };
-}
-
-async function askModel(controller, agentName, prompt, timeoutMs = 150000) {
+async function askModel(agentName, prompt, timeoutMs = 150000) {
     const replies = [];
     let lastAt = Date.now();
     const onChat = (username, message) => {
@@ -334,104 +320,237 @@ async function askModel(controller, agentName, prompt, timeoutMs = 150000) {
     return replies.join(' ').trim();
 }
 
-async function runModel(controller, agentName, taskId, truth) {
-    const prompt = {
-        P1: 'Where is the nearest water, and where is the highest ground nearby? Answer briefly with directions and distances.',
-        P2: 'Find a flat place for a 9x9 house and go there.',
-        P3: 'Describe what is around you: water, hills, trees, and structures, with directions.',
-    }[taskId];
+async function runModel(agentName, taskId, task) {
+    const prompt = taskId === 'P1'
+        ? 'Without moving, tell me two things from where you stand: where is the nearest water, and where is the highest ground within 64 blocks? Give a compass direction and a distance in blocks for each.'
+        : taskId === 'P2'
+            ? 'Find a flat place big enough for a 9x9 house, go there, and tell me when you are standing on it.'
+            : 'Without moving, describe what is around you: water, hills, trees and anything built, with compass directions.';
+    const askPosition = await worldPosition(agentName);
+    const proxyIndex = proxy.records.length;
     const started = Date.now();
-    const answer = await askModel(controller, agentName, prompt);
-    const seconds = (Date.now() - started) / 1000;
+    const answer = await askModel(agentName, prompt, Number(task.timeout_s || 150) * 1000);
+    const tokens = tokensSince(proxyIndex);
+    let score;
+    let final = null;
+    let extra = {};
     if (taskId === 'P2') {
-        // let the action finish: until the agent stops moving (8 s) or 120 s
-        let last = agentPosition(controller, agentName);
+        // Let the action finish: stop when the agent has been still for 8 s (or 120 s).
+        let last = await worldPosition(agentName);
         let stillSince = Date.now();
-        while (Date.now() - started < 180000) {
+        while (Date.now() - started < 120000) {
             await settle(1000);
-            const p = agentPosition(controller, agentName);
+            const p = await worldPosition(agentName);
             if (!p || !last || hdist(p, last) >= 1) { last = p; stillSince = Date.now(); continue; }
             if (Date.now() - stillSince >= 8000) break;
         }
+        final = await worldPosition(agentName);
+        // Live check: teleport the spectator controller to the agent and read the world.
+        if (final) {
+            server.command(`tp Probe ${final.x} ${final.y + 1} ${final.z}`);
+            await settle(3000);
+            try { await controller.waitForChunksToLoad?.(15000); } catch { /* best effort */ }
+            score = scoreP2((x, y, z) => controller.blockAt(new Vec3(x, y, z)), final);
+        } else {
+            score = { score: 0, detail: { reason: 'no final position' } };
+        }
+        server.command(`tp Probe ${task.start.x} 200 ${task.start.z - 1000}`);
+        extra = { final, check_position: final };
+    } else {
+        const ask = askPosition || world.spawn;
+        score = scoreP1(answer, truthForScoring(), ask);
     }
-    const final = agentPosition(controller, agentName);
-    const score = taskId === 'P1' ? scoreP1(answer, truth)
-        : taskId === 'P2' ? scoreP2(final, truth)
-            : scoreP3(answer, truth);
-    return { metrics: { seconds: Math.round(seconds * 10) / 10, final }, answer, correct: score.correct, score };
+    const seconds = (Date.now() - started) / 1000;
+    return {
+        metrics: {
+            seconds: Math.round(seconds * 10) / 10,
+            ask_position: askPosition,
+            final,
+            score: score.score,
+            ...extra,
+        },
+        answer,
+        score,
+        tokens,
+    };
+}
+
+async function runP4(agentName, task) {
+    const q = task.question_point;
+    for (let i = 0; i < task.tour.length; i++) {
+        const point = task.tour[i];
+        server.command(`tp ${agentName} ${point.x} ${point.y} ${point.z}`);
+        await settle(8000);
+        controller.chat(i === 0 ? 'This is the lake.' : 'This is the hill.');
+        await settle(15000);
+    }
+    server.command(`tp ${agentName} ${q.x} ${q.y} ${q.z}`);
+    await settle(8000);
+    if (agentName === 'Topo') await settleTopo(agentName, q);
+    const askPosition = await worldPosition(agentName);
+    const proxyIndex = proxy.records.length;
+    const started = Date.now();
+    const answer = await askModel(agentName, task.prompt, Number(task.timeout_s || 420) * 1000);
+    const tokens = tokensSince(proxyIndex);
+    const water = world.fixtures?.water?.P4 || { x1: 5960, x2: 6040, z1: 60, z2: 120 };
+    const lake = {
+        centre: { x: Math.round((water.x1 + water.x2) / 2), z: Math.round((water.z1 + water.z2) / 2) },
+        nearest_edge: {
+            x: Math.min(Math.max(q.x, water.x1), water.x2),
+            z: Math.min(Math.max(q.z, water.z1), water.z2),
+        },
+    };
+    const hillFixture = world.fixtures?.hill || { center: { x: 6400, z: -250 }, top_y: -51 };
+    const hill = { peak: { x: hillFixture.center.x, z: hillFixture.center.z, y: hillFixture.top_y ?? -51 } };
+    const score = scoreP4(answer, q, { lake, hill });
+    return {
+        metrics: {
+            seconds: Math.round((Date.now() - started) / 1000 * 10) / 10,
+            ask_position: askPosition,
+            question_point: q,
+            score: score.score,
+            used_overview: /!overview/i.test(mindcraftLog()),
+        },
+        answer,
+        score,
+        tokens,
+    };
+}
+
+let currentMc = null;
+function mindcraftLog() { return currentMc?.log() || ''; }
+
+async function runOnce(worldKey, taskId, agentName, run) {
+    const task = world.tasks[taskId];
+    const start = task.start === 'spawn' || !task.start
+        ? (worldKey === 'flat' ? (task.question_point || { x: 0, y: -60, z: 0 }) : world.spawn)
+        : task.start;
+    console.log(`--- ${taskId} ${agentName} run ${run} (${worldKey})${VARIANT ? ` [${VARIANT}]` : ''}`);
+    const service = await startService(taskId, agentName, run);
+    const mc = launchMindcraft(agentName, taskId, run);
+    currentMc = mc;
+    try {
+        controller = await join({ username: 'Probe' });
+        await waitForAgent(agentName, mc, start);
+        if (task.look?.length) await preSee(agentName, task.look, start);
+        if (agentName === 'Topo') await settleTopo(agentName, start);
+        const started = Date.now();
+        const outcome = taskId === 'P4' ? await runP4(agentName, task)
+            : ['W1', 'W2', 'W3', 'N2'].includes(taskId) ? await runScripted(agentName, task)
+                : await runModel(agentName, taskId, task);
+        const record = {
+            build: BUILD,
+            feed: FEED,
+            variant: VARIANT,
+            task: taskId,
+            agent: agentName,
+            run,
+            at: new Date().toISOString(),
+            timeout_s: task.timeout_s,
+            routing: agentName === 'Topo',
+            seconds: Math.round(((Date.now() - started) / 1000) * 10) / 10,
+            fork_commit: gitHead(MINDCRAFT),
+            service_commit: gitHead(SERVICE),
+            ...outcome,
+            tokens: outcome.tokens ?? { prompt: 0, completion: 0, total: 0, requests: 0, prompt_per_request: null, cost_usd: 0 },
+            max_block_chars: Math.max(0, ...[...mc.log().matchAll(/\[topography\] perception ok[^\n]*chars=(\d+)/g)]
+                .map(match => Number(match[1]))),
+            route_requests: service.routeRequests(),
+            service_tail: service.tail(10),
+            mindcraft_tail: mc.tail(40),
+        };
+        writeFileSync(path.join(resultsDir, `${taskId}${VARIANT ? `-${VARIANT}` : ''}-${agentName}-${run}.json`),
+            `${JSON.stringify(record, null, 2)}\n`);
+        console.log(`    ${taskId} ${agentName} run ${run}: ${JSON.stringify(record.metrics)} tokens=${record.tokens.total} routes=${record.route_requests}`);
+        return record;
+    } finally {
+        quit(controller);
+        controller = null;
+        mc.stop();
+        currentMc = null;
+        kill(service.child);
+        await settle(4000);
+    }
+}
+
+function writeErrorRecord(taskId, agentName, run, error) {
+    const record = {
+        build: BUILD, feed: FEED, variant: VARIANT, task: taskId, agent: agentName, run,
+        at: new Date().toISOString(), error: String(error?.message || error),
+        fork_commit: gitHead(MINDCRAFT), service_commit: gitHead(SERVICE),
+    };
+    writeFileSync(path.join(resultsDir, `${taskId}${VARIANT ? `-${VARIANT}` : ''}-${agentName}-${run}.json`),
+        `${JSON.stringify(record, null, 2)}\n`);
+    console.log(`    ${taskId} ${agentName} run ${run}: ERROR ${record.error}`);
+}
+
+async function runWithRetry(worldKey, taskId, agentName, run) {
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        try {
+            return await runOnce(worldKey, taskId, agentName, run);
+        } catch (error) {
+            const message = String(error?.message || error);
+            const retryable = /timeout waiting|EADDRINUSE|did not spawn|kicked|ECONN|socket hang up/i.test(message);
+            if (attempt === 1 && retryable) {
+                console.warn(`    retrying ${taskId} ${agentName} run ${run}: ${message}`);
+                await settle(3000);
+                continue;
+            }
+            writeErrorRecord(taskId, agentName, run, error);
+            return null;
+        }
+    }
+    return null;
 }
 
 async function main() {
-    const allTasks = ['N1', 'N2', 'N3', 'P1', 'P2', 'P3'];
-    const taskFilter = TASKS === 'all' ? allTasks : TASKS.split(',').map(t => t.trim().toUpperCase());
+    const allTasks = ['W1', 'W2', 'W3', 'N2', 'P1', 'P2', 'P3', 'P4'];
+    const variantTasks = VARIANT === 'farline-off' ? ['P1'] : allTasks;
+    const taskFilter = TASKS === 'all' ? variantTasks : TASKS.split(',').map(t => t.trim().toUpperCase());
     const taskAgents = {
-        N1: ['Vanilla', 'Topo'], N2: ['Vanilla', 'Topo'], N3: ['Vanilla', 'Topo'],
-        P1: ['Vanilla', 'Eyes', 'Topo'], P2: ['Vanilla', 'Eyes', 'Topo'], P3: ['Vanilla', 'Eyes', 'Topo'],
+        W1: ['Vanilla', 'Topo'], W2: ['Vanilla', 'Topo'], W3: ['Vanilla', 'Topo'],
+        N2: ['Vanilla', 'Topo'],
+        P1: ['Vanilla', 'Eyes', 'Topo'], P2: ['Vanilla', 'Eyes', 'Topo'],
+        P3: ['Vanilla', 'Eyes', 'Topo'], P4: ['Vanilla', 'Eyes', 'Topo'],
     };
-    const agentWanted = AGENTS === 'all' ? null : new Set(AGENTS.split(',').map(a => a.trim()));
+    const wanted = AGENTS === 'all' ? null : new Set(AGENTS.split(',').map(a => a.trim()));
+    const agentsFor = (taskId) => VARIANT === 'farline-off'
+        ? ['Topo']
+        : (taskAgents[taskId] || []).filter(a => !wanted || wanted.has(a));
+
+    const byWorld = new Map();
+    for (const taskId of allTasks) {
+        if (!taskFilter.includes(taskId)) continue;
+        const worldKey = world.tasks[taskId]?.world || 'natural';
+        if (!byWorld.has(worldKey)) byWorld.set(worldKey, []);
+        byWorld.get(worldKey).push(taskId);
+    }
 
     proxy = createProxy({ port: PROXY_PORT });
-    const actualProxyPort = await proxy.listen();
-    // The profiles were written after listen; use the actual port if it differs.
-    if (actualProxyPort !== PROXY_PORT) console.warn('proxy used port', actualProxyPort);
+    await proxy.listen();
 
-    server = await startServer(SERVER_DIR, { seed: world.seed });
-    truthService = await startTruthService();
-    console.log(`server up; build=${BUILD} feed=${FEED} runs=${RUNS}`);
-
-    for (const agentName of ['Vanilla', 'Eyes', 'Topo']) {
-        if (agentWanted && !agentWanted.has(agentName)) continue;
-        for (const taskId of allTasks) {
-            if (!taskFilter.includes(taskId)) continue;
-            if (!taskAgents[taskId].includes(agentName)) continue;
-            for (let run = 1; run <= RUNS; run++) {
-                console.log(`--- ${taskId} ${agentName} run ${run}`);
-                const service = await startService(`${agentName}-${run}`);
-                const mc = launchMindcraft(agentName, run, taskId);
-                let controller = null;
-                try {
-                    controller = await join({ username: 'Probe' });
-                    await waitForAgent(controller, agentName, mc);
-                    const truth = await groundTruth();
-                    const proxyIndex = proxy.records.length;
-                    const started = Date.now();
-                    const outcome = ['N1', 'N2', 'N3'].includes(taskId)
-                        ? await runScripted(controller, agentName, taskId, world.tasks[taskId])
-                        : await runModel(controller, agentName, taskId, truth);
-                    const record = {
-                        build: BUILD,
-                        feed: FEED,
-                        task: taskId,
-                        agent: agentName,
-                        run,
-                        at: new Date().toISOString(),
-                        seconds: (Date.now() - started) / 1000,
-                        fork_commit: gitHead(MINDCRAFT),
-                        service_commit: gitHead(SERVICE),
-                        ...outcome,
-                        tokens: tokensSince(proxyIndex),
-                    };
-                    writeFileSync(path.join(resultsDir, `${taskId}-${agentName}-${run}.json`), `${JSON.stringify(record, null, 2)}\n`);
-                    console.log(`    ${taskId} ${agentName} run ${run}: ${JSON.stringify(record.metrics)} tokens=${record.tokens.total}`);
-                } catch (error) {
-                    const record = {
-                        build: BUILD, feed: FEED, task: taskId, agent: agentName, run,
-                        at: new Date().toISOString(), error: String(error?.message || error),
-                        fork_commit: gitHead(MINDCRAFT), service_commit: gitHead(SERVICE),
-                    };
-                    writeFileSync(path.join(resultsDir, `${taskId}-${agentName}-${run}.json`), `${JSON.stringify(record, null, 2)}\n`);
-                    console.log(`    ${taskId} ${agentName} run ${run}: ERROR ${record.error}`);
-                } finally {
-                    if (controller) quit(controller);
-                    mc.stop();
-                    kill(service);
-                    await settle(4000);
+    for (const [worldKey, taskIds] of byWorld) {
+        const config = WORLDS[worldKey];
+        server = await startServer(config.dir, {
+            seed: world.seed,
+            levelType: config.level_type,
+            viewDistance: config.view_distance,
+        });
+        console.log(`server up: ${worldKey} (${config.dir}); build=${BUILD} feed=${FEED} runs=${RUNS}`);
+        try {
+            for (const taskId of taskIds) {
+                for (const agentName of agentsFor(taskId)) {
+                    for (let run = 1; run <= RUNS; run++)
+                        await runWithRetry(worldKey, taskId, agentName, run);
                 }
             }
+        } finally {
+            await server.stop();
+            server = null;
+            await settle(3000);
         }
     }
-    await server.stop();
-    kill(truthService);
+
     proxy.close();
     console.log('probe done');
     process.exit(0);
@@ -440,7 +559,6 @@ async function main() {
 main().catch(async (error) => {
     console.error(error);
     if (server) await server.stop().catch(() => {});
-    if (truthService) kill(truthService);
     if (proxy) proxy.close();
     process.exit(1);
 });

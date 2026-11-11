@@ -44,11 +44,11 @@ export async function trackArrival(bot, target, {
     signal = null,
     getPosition = null,
 } = {}) {
-    const sample = getPosition ?? (() => position(bot));
+    const sample = getPosition ? async () => getPosition() : () => position(bot);
     const samples = [];
     const stuck = [];
     let lastMovedAt = Date.now();
-    let lastPos = sample();
+    let lastPos = await sample();
     let pathLength = 0;
     let arrived = false;
     let stuckOpen = false;
@@ -57,7 +57,7 @@ export async function trackArrival(bot, target, {
     while (Date.now() - started < timeoutMs) {
         if (signal?.aborted) break;
         await new Promise(resolve => setTimeout(resolve, sampleMs));
-        const p = sample();
+        const p = await sample();
         if (!p) continue;
         const moved = lastPos ? hdist(lastPos, p) : 0;
         pathLength += moved;
@@ -82,7 +82,7 @@ export async function trackArrival(bot, target, {
         samples,
         stuck_events: stuck.length,
         stuck,
-        final: sample(),
+        final: await sample(),
     };
 }
 

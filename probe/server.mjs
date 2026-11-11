@@ -118,6 +118,33 @@ export class TestServer {
         this.child.stdin.write(`${line}\n`);
     }
 
+    /**
+     * An entity's position from the server console (`data get entity <name> Pos`).
+     * Only a line that arrives after the command counts; `null` after `timeoutMs`.
+     */
+    position(name, timeoutMs = 2000) {
+        const escaped = String(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const pattern = new RegExp(
+            `\\b${escaped} has the following entity data: \\[(-?[\\d.]+)d, (-?[\\d.]+)d, (-?[\\d.]+)d\\]`
+        );
+        try { this.command(`data get entity ${name} Pos`); } catch { return Promise.resolve(null); }
+        return new Promise(resolve => {
+            const timer = setTimeout(() => {
+                if (this._onLine === onLine) this._onLine = null;
+                resolve(null);
+            }, timeoutMs);
+            timer.unref?.();
+            const onLine = (line) => {
+                const match = pattern.exec(line);
+                if (!match) return;
+                clearTimeout(timer);
+                if (this._onLine === onLine) this._onLine = null;
+                resolve({ x: Number(match[1]), y: Number(match[2]), z: Number(match[3]) });
+            };
+            this._onLine = onLine;
+        });
+    }
+
     async stop(timeoutMs = 30000) {
         if (this.exited) return;
         try { this.command('stop'); } catch { /* already down */ }
