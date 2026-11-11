@@ -19,6 +19,12 @@ import { startServer } from './server.mjs';
 import { join, quit, trackArrival, hdist } from './controller.mjs';
 import { createProxy } from './proxy.mjs';
 import { scoreP1, scoreP2, scoreP3, scoreP4 } from './score.mjs';
+import {
+    loadNavTasks, selectNav, isNavSelection, evaluateEnd, pathLength, waterSeconds, deathsPattern,
+    countCommands, routeEnds, countHandbacks, navPrompt,
+} from './nav_run.mjs';
+
+export { evaluateEnd, waterSeconds, isWaterAt } from './nav_run.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const arg = (name, fallback = null) => {
@@ -37,6 +43,7 @@ const SERVICE_PORT = Number(arg('port', '8090'));
 const PROXY_PORT = Number(arg('proxy-port', '8099'));
 const MINDSERVER_PORT = Number(arg('mindserver-port', '8081'));
 const AGENTS = arg('agents', 'all');
+const NAV_VARIANTS = arg('nav-variants', null);
 
 const world = JSON.parse(readFileSync(path.join(here, 'world.json'), 'utf8'));
 const truth = JSON.parse(readFileSync(path.join(here, 'truth.json'), 'utf8'));
@@ -503,7 +510,144 @@ async function runWithRetry(worldKey, taskId, agentName, run) {
     return null;
 }
 
+/** One-time per server start: fixed weather and time, deaths objective. */
+function prepareNavServer() {
+    for (const line of ['gamerule doDaylightCycle false', 'time set day', 'gamerule doWeatherCycle false',
+        'weather clear', 'scoreboard objectives add deaths deathCount'])
+        server.command(line);
+}
+
+async function runNavOnce(taskId, variant, agentName, run, task, navMap) {
+    const start = task.start, target = task.target;
+    const tag = `${taskId}-${variant}`;
+    console.log(`--- ${tag} ${agentName} run ${run} (natural)`);
+    const service = await startService(tag, agentName, run);
+    const mc = launchMindcraft(agentName, tag, run);
+    currentMc = mc;
+    try {
+        controller = await join({ username: 'Probe' });
+        await waitForAgent(agentName, mc, start);
+        server.command(`gamemode survival ${agentName}`);
+        server.command(`scoreboard players set ${agentName} deaths 0`);
+        if (variant === 'seen') {
+            for (const point of task.look || []) {
+                server.command(`tp ${agentName} ${point.x} ${point.y} ${point.z}`);
+                await settle(6000);
+            }
+            server.command(`tp ${agentName} ${start.x} ${start.y} ${start.z}`);
+            await waitFor(async () => {
+                const p = await worldPosition(agentName);
+                return p && hdist(p, start) <= 6;
+            }, 30000, `${agentName} back at the start`);
+        }
+        if (agentName === 'Topo') await settleTopo(agentName, start);
+
+        const proxyIndex = proxy.records.length;
+        const logStart = mc.log().length;
+        controller.chat(navPrompt(target));
+        const began = Date.now();
+        const samples = [];
+        let outcome = null;
+        while (!outcome) {
+            await settle(1000);
+            const p = await worldPosition(agentName);
+            const t = (Date.now() - began) / 1000;
+            samples.push(p ? { t, x: p.x, y: p.y, z: p.z, requests: proxy.records.length }
+                : { t, x: NaN, y: NaN, z: NaN, requests: proxy.records.length });
+            outcome = evaluateEnd(samples, target);
+        }
+        const match = await server.query(`scoreboard players get ${agentName} deaths`, deathsPattern(agentName), 3000);
+        const deaths = match ? Number(match[1]) : null;
+        const valid = samples.filter(s => Number.isFinite(s.x));
+        const log = mc.log();
+        const runLog = log.slice(Math.min(logStart, log.length));
+        const ends = routeEnds(runLog);
+        const tokens = tokensSince(proxyIndex);
+        const record = {
+            build: BUILD, feed: FEED, variant, task: taskId, agent: agentName, run,
+            at: new Date().toISOString(),
+            routing: agentName === 'Topo',
+            fork_commit: gitHead(MINDCRAFT), service_commit: gitHead(SERVICE),
+            metrics: {
+                arrived: outcome.end === 'arrived',
+                end: outcome.end,
+                seconds: outcome.seconds,
+                path_length: pathLength(valid),
+                water_seconds: waterSeconds(valid, navMap),
+                deaths,
+                remaining: outcome.remaining,
+                commands: countCommands(runLog),
+                handbacks: agentName === 'Topo' ? countHandbacks(ends) : 0,
+                route_results: ends,
+            },
+            tokens,
+            route_requests: service.routeRequests(),
+            samples: valid.filter((_, i) => i % 5 === 0).map(s => [Math.round(s.t), Math.round(s.x), Math.round(s.y), Math.round(s.z)]),
+            service_tail: service.tail(10),
+            mindcraft_tail: mc.tail(40),
+        };
+        writeFileSync(path.join(resultsDir, `${taskId}-${variant}-${agentName}-${run}.json`), `${JSON.stringify(record, null, 2)}\n`);
+        console.log(`    ${tag} ${agentName} run ${run}: ${JSON.stringify({ ...record.metrics, route_results: undefined, commands: undefined })} tokens=${tokens.total}`);
+        return record;
+    } finally {
+        quit(controller);
+        controller = null;
+        mc.stop();
+        currentMc = null;
+        kill(service.child);
+        await settle(4000);
+    }
+}
+
+/** Navigation runs (`--tasks nav` or nav ids): natural world, Vanilla and Topo, grouped by agent per server start. */
+async function runNav() {
+    const tasks = loadNavTasks(path.join(here, 'nav_tasks.json'));
+    const navMap = JSON.parse(readFileSync(path.join(here, 'natural_map.json'), 'utf8'));
+    const plan = selectNav(tasks, TASKS, NAV_VARIANTS);
+    const agents = ['Vanilla', 'Topo'].filter(a => AGENTS === 'all' || AGENTS.split(',').map(x => x.trim()).includes(a));
+
+    proxy = createProxy({ port: PROXY_PORT });
+    await proxy.listen();
+    const config = WORLDS.natural;
+    for (const agentName of agents) {
+        server = await startServer(config.dir, {
+            seed: world.seed, levelType: config.level_type, viewDistance: config.view_distance,
+        });
+        console.log(`server up: natural (${config.dir}); nav agent=${agentName} runs=${RUNS}`);
+        try {
+            prepareNavServer();
+            for (const { id, variant } of plan) {
+                for (let run = 1; run <= RUNS; run++) {
+                    for (let attempt = 1; attempt <= 2; attempt++) {
+                        try {
+                            await runNavOnce(id, variant, agentName, run, tasks[id], navMap);
+                            break;
+                        } catch (error) {
+                            const message = String(error?.message || error);
+                            if (attempt === 1 && /timeout waiting|EADDRINUSE|did not spawn|kicked|ECONN|socket hang up/i.test(message)) {
+                                console.warn(`    retrying ${id}-${variant} ${agentName} run ${run}: ${message}`);
+                                await settle(3000);
+                                continue;
+                            }
+                            writeErrorRecord(`${id}-${variant}`, agentName, run, error);
+                            break;
+                        }
+                    }
+                }
+            }
+        } finally {
+            await server.stop();
+            server = null;
+            await settle(3000);
+        }
+    }
+    proxy.close();
+    console.log('nav probe done');
+    process.exit(0);
+}
+
 async function main() {
+    if (isNavSelection(TASKS, loadNavTasksSafe())) return await runNav();
     const allTasks = ['W1', 'W2', 'W3', 'N2', 'P1', 'P2', 'P3', 'P4'];
     const variantTasks = VARIANT === 'farline-off' ? ['P1'] : allTasks;
     const taskFilter = TASKS === 'all' ? variantTasks : TASKS.split(',').map(t => t.trim().toUpperCase());
@@ -557,7 +701,12 @@ async function main() {
     process.exit(0);
 }
 
-main().catch(async (error) => {
+function loadNavTasksSafe() {
+    try { return loadNavTasks(path.join(here, 'nav_tasks.json')); } catch { return {}; }
+}
+
+const isEntry = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isEntry) main().catch(async (error) => {
     console.error(error);
     if (server) await server.stop().catch(() => {});
     if (proxy) proxy.close();

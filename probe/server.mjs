@@ -154,6 +154,29 @@ export class TestServer {
         });
     }
 
+    /**
+     * Send a console command and resolve with the first matching line that arrives
+     * after it (the RegExp match array), or `null` after `timeoutMs`.
+     */
+    query(line, pattern, timeoutMs = 3000) {
+        try { this.command(line); } catch { return Promise.resolve(null); }
+        return new Promise(resolve => {
+            const timer = setTimeout(() => {
+                if (this._onLine === onLine) this._onLine = null;
+                resolve(null);
+            }, timeoutMs);
+            timer.unref?.();
+            const onLine = (text) => {
+                const match = pattern.exec(text);
+                if (!match) return;
+                clearTimeout(timer);
+                if (this._onLine === onLine) this._onLine = null;
+                resolve(match);
+            };
+            this._onLine = onLine;
+        });
+    }
+
     async stop(timeoutMs = 30000) {
         if (this.exited) return;
         try { this.command('stop'); } catch { /* already down */ }
