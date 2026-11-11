@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    lineCells, classify, landDetour, candidates, pickTasks, lookPoints, colX, rowZ,
+    lineCells, classify, landDetour, candidates, pickTasks, lookPoints, colX, rowZ, BIG_LAKE_BLOCKS,
 } from './nav_pick.mjs';
 
 /** Flat land map (ground 70, top 72); `lakes` are [c0, c1, r0, r1] water boxes. */
@@ -118,7 +118,7 @@ test('NL2 is skipped when no lake is far enough from NL1', () => {
 });
 
 test('NL2 needs start >= 400 and longest-run midpoint >= 300 blocks from NL1', () => {
-    const map = makeMap(200, 100, [[40, 59, 0, 49], [140, 159, 0, 49]]);
+    const map = makeMap(200, 100, [[40, 59, 0, 49], [140, 169, 0, 49]]);
     const picked = pickTasks(map, spawnAt(map, 8, 8));
     const nl1 = picked.tasks.find(t => t.id === 'NL1');
     const nl2 = picked.tasks.find(t => t.id === 'NL2');
@@ -127,6 +127,49 @@ test('NL2 needs start >= 400 and longest-run midpoint >= 300 blocks from NL1', (
     const { list } = candidates(map, spawnAt(map, 8, 8));
     const mid = t => list.find(x => x.sx === t.start.x && x.sz === t.start.z && x.tx === t.target.x && x.tz === t.target.z).mid;
     assert.ok(Math.hypot(mid(nl2).x - mid(nl1).x, mid(nl2).z - mid(nl1).z) >= 300);
+});
+
+test('NL1 skips a big lake nearer spawn to take a small one', () => {
+    // big lake (30 cells = 120 blocks) near spawn, small lake (20 cells) far away
+    const map = makeMap(260, 100, [[40, 69, 0, 49], [200, 219, 0, 49]]);
+    const picked = pickTasks(map, spawnAt(map, 8, 8));
+    const nl1 = picked.tasks.find(t => t.id === 'NL1');
+    assert.ok(nl1);
+    assert.equal(nl1.lake, 'small');
+    assert.ok(nl1.longest_water_blocks < BIG_LAKE_BLOCKS);
+    assert.ok(picked.candidates.L_big > 0 && picked.candidates.L_small > 0);
+    const nl2 = picked.tasks.find(t => t.id === 'NL2');
+    if (nl2) {
+        assert.equal(nl2.lake, 'big');
+        assert.ok(nl2.longest_water_blocks >= BIG_LAKE_BLOCKS);
+    }
+});
+
+test('NL2 is a big lake at least 400 from NL1 start and 300 from its midpoint', () => {
+    const map = makeMap(260, 100, [[40, 59, 0, 49], [200, 229, 0, 49]]);
+    const picked = pickTasks(map, spawnAt(map, 8, 8));
+    const nl1 = picked.tasks.find(t => t.id === 'NL1');
+    const nl2 = picked.tasks.find(t => t.id === 'NL2');
+    assert.ok(nl1 && nl2);
+    assert.equal(nl1.lake, 'small');
+    assert.equal(nl2.lake, 'big');
+    assert.ok(nl2.longest_water_blocks >= BIG_LAKE_BLOCKS);
+    assert.ok(Math.hypot(nl2.start.x - nl1.start.x, nl2.start.z - nl1.start.z) >= 400);
+});
+
+test('a big lake too close to NL1 does not become NL2', () => {
+    const map = makeMap(100, 100, [[40, 69, 0, 49]]);
+    const picked = pickTasks(map, spawnAt(map, 8, 8));
+    assert.ok(!picked.tasks.some(t => t.id === 'NL2'));
+    assert.ok(picked.missing.includes('NL2'));
+});
+
+test('a map with no big lake leaves NL2 missing', () => {
+    const map = makeMap(200, 100, [[40, 59, 0, 49], [140, 159, 0, 49]]);
+    const picked = pickTasks(map, spawnAt(map, 8, 8));
+    assert.ok(picked.tasks.some(t => t.id === 'NL1'));
+    assert.equal(picked.candidates.L_big, 0);
+    assert.ok(picked.missing.includes('NL2'));
 });
 
 test('NC and NR are the first C and R candidates; counts are reported', () => {

@@ -13,6 +13,7 @@ export const DIAGONAL_CELLS = 54;
 export const LATTICE = 8;
 export const MARGIN = 8;
 export const MAX_DETOUR_BLOCKS = 1000;
+export const BIG_LAKE_BLOCKS = 120;
 const GROUND_MIN = 60;
 const GROUND_MAX = 100;
 const MAX_HEIGHT_RANGE = 40;
@@ -235,15 +236,24 @@ export function pickTasks(map, spawn) {
     const { list, counts } = candidates(map, spawn);
     const tasks = [];
     const missing = [];
-    const add = (id, cand) => (cand ? tasks.push(toTask(map, id, cand)) : missing.push(id));
+    const add = (id, cand, lake) => {
+        if (!cand) { missing.push(id); return; }
+        const task = toTask(map, id, cand);
+        if (lake) task.lake = lake;
+        tasks.push(task);
+    };
     add('NC', list.find(x => x.cls === 'C'));
     add('NR', list.find(x => x.cls === 'R'));
     const ls = list.filter(x => x.cls === 'L');
-    const nl1 = ls[0];
-    add('NL1', nl1);
-    add('NL2', nl1 && ls.slice(1).find(x =>
+    const small = ls.filter(x => x.longest_water_blocks < BIG_LAKE_BLOCKS);
+    const big = ls.filter(x => x.longest_water_blocks >= BIG_LAKE_BLOCKS);
+    counts.L_small = small.length;
+    counts.L_big = big.length;
+    const nl1 = small[0];
+    add('NL1', nl1, 'small');
+    add('NL2', nl1 && big.find(x =>
         dist2(x.sx, x.sz, nl1.sx, nl1.sz) >= 400 &&
-        x.mid && nl1.mid && dist2(x.mid.x, x.mid.z, nl1.mid.x, nl1.mid.z) >= 300));
+        x.mid && nl1.mid && dist2(x.mid.x, x.mid.z, nl1.mid.x, nl1.mid.z) >= 300), 'big');
     return {
         seed: map.seed,
         region: { x0: map.x0, z0: map.z0, cell: map.cell, cols: map.cols, rows: map.rows },
