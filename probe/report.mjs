@@ -8,9 +8,10 @@
  * min-to-max seconds, path length, stuck events, tokens, prompt tokens per
  * request; then the per-run navigation records and the far-line comparison.
  */
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { summarise, verdict } from './nav_verdict.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -23,7 +24,9 @@ function newestDir() {
     return dirs[0]?.full ?? null;
 }
 
-const dir = process.argv[2] ? path.resolve(process.argv[2]) : newestDir();
+const navMode = process.argv.includes('--nav');
+const dirArg = process.argv.slice(2).find(a => !a.startsWith('--'));
+const dir = dirArg ? path.resolve(dirArg) : newestDir();
 if (!dir) {
     console.error('no results directory');
     process.exit(1);
@@ -31,6 +34,56 @@ if (!dir) {
 const records = readdirSync(dir)
     .filter(name => name.endsWith('.json'))
     .map(name => JSON.parse(readFileSync(path.join(dir, name), 'utf8')));
+
+if (navMode) {
+    const out = navReport(records, dir);
+    console.log(out);
+    writeFileSync(path.join(dir, 'nav-summary.md'), out + '\n');
+    process.exit(0);
+}
+
+function navReport(recs, directory) {
+    const f = v => (v === null || v === undefined ? '-' : String(Math.round(v * 100) / 100));
+    const summary = summarise(recs);
+    const result = verdict(summary);
+    const lines = [`# Navigation retest: ${path.basename(directory)}`, ''];
+    lines.push('| Task-variant | Agent | Arrivals | End reasons | Median s | Median path | Median water s | Deaths | Median tokens | Hand-backs |');
+    lines.push('|---|---|---|---|---|---|---|---|---|---|');
+    for (const key of summary.expected) {
+        for (const ag of ['vanilla', 'topo']) {
+            const c = summary.cells[key]?.[ag];
+            if (!c) continue;
+            const ends = Object.entries(c.ends).map(([e, n]) => `${e} ${n}`).join(', ');
+            lines.push(`| ${key} | ${ag === 'topo' ? 'Topo' : 'Vanilla'} | ${c.A}/${c.runs} | ${ends} | ${f(c.Tm)} | ${f(c.pathM)} | ${f(c.Wm)} | ${c.D} | ${f(c.tokensM)} | ${c.handbacks} |`);
+        }
+    }
+    const tasksFile = path.join(here, 'nav_tasks.json');
+    lines.push('', '## Route facts', '');
+    if (existsSync(tasksFile)) {
+        const raw = JSON.parse(readFileSync(tasksFile, 'utf8'));
+        const list = Array.isArray(raw) ? raw : Object.entries(raw).map(([id, t]) => ({ id, ...t }));
+        lines.push('| Task | Class | Straight | Longest water | Total water | Detour |', '|---|---|---|---|---|---|');
+        for (const t of list) lines.push(`| ${t.id} | ${t.class ?? '-'} | ${f(t.straight_blocks)} | ${f(t.longest_water_blocks)} | ${f(t.total_water_blocks)} | ${f(t.detour_blocks)} |`);
+    } else {
+        lines.push('nav_tasks.json not found.');
+    }
+    const R = result.rules;
+    const mark = ok => (ok ? 'PASS' : 'FAIL');
+    lines.push('', '## Rules', '');
+    lines.push(`- R1 not worse: ${mark(R.R1.ok)} (total arrivals Topo ${R.R1.totalTopo}, Vanilla ${R.R1.totalVanilla}; ${R.R1.per.map(p => `${p.key} ${p.topo}/${p.vanilla}`).join(', ') || 'none'})`);
+    lines.push(`- R2 not slower: ${mark(R.R2.ok)} (${R.R2.per.map(p => `${p.key} ${f(p.topo)}s vs ${f(p.vanilla)}s`).join(', ') || 'no task-variant with 3/3 on both'})`);
+    lines.push(`- R3 safe: ${mark(R.R3.ok)} (deaths Topo ${R.R3.deathsTopo}, Vanilla ${R.R3.deathsVanilla}; Topo error records ${R.R3.topoErrors})`);
+    lines.push(`- R4 benefit: ${mark(R.R4.ok)} (Topo wins ${R.R4.wins.length} lake task-variants${R.R4.wins.length ? ': ' + R.R4.wins.map(w => `${w.key} (${w.reason})`).join(', ') : ''})`);
+    lines.push(`- R5 cost: ${mark(R.R5.ok)} (median tokens Topo ${f(R.R5.topo)}, Vanilla ${f(R.R5.vanilla)})`);
+    lines.push('', `## Verdict: ${result.verdict}`);
+    if (result.missing.length) lines.push('', `Missing task-variants (skipped by every rule): ${result.missing.join(', ')}`);
+    const errs = summary.errors;
+    if (errs.length) {
+        lines.push('', '## Error records', '');
+        for (const e of errs) lines.push(`- ${e.key} ${e.agent} run ${e.run}: ${e.error}`);
+    }
+    return lines.join('\n');
+}
 
 const median = values => {
     const list = values.filter(v => Number.isFinite(v)).sort((a, b) => a - b);
