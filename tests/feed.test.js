@@ -156,6 +156,14 @@ test('queue cap drops the oldest entry and sets resync', () => {
     assert.equal(feed.resync, true);
 });
 
+test('the attach-time rescan coerces string chunk coordinates', () => {
+    const { feed, bot } = makeFeed({ column: makeColumn() });
+    feed._pump = () => {};
+    bot.world.getColumns = () => [{ chunkX: '5', chunkZ: '-3' }, { chunkX: 'x', chunkZ: 1 }];
+    feed._resync();
+    assert.deepEqual([...feed.queue.keys()], ['5,-3']);
+});
+
 test('a failed batch is retried once, then dropped with a resync; no throw', async () => {
     let calls = 0;
     const fetchImpl = async () => { calls++; return { ok: false }; };

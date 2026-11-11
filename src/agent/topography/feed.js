@@ -3,7 +3,7 @@
  *
  * Owns `chunkColumnLoad` / `chunkColumnUnload` / `blockUpdate`. Nothing in an
  * event handler awaits the network: loads are queued, block changes are debounced
- * into the same queue, and a small pump serialises at most 8 chunks per turn
+ * into the same queue, and a small pump serialises at most 4 chunks per turn
  * from `bot.world.getColumn` (a chunk that is no longer loaded is skipped).
  *
  * Contract (CONTRACT.md, `POST /chunk_raw`): names, not state ids; single-value
@@ -23,7 +23,7 @@ import { SeenReporter } from './seen.js';
 const gzip = promisify(zlib.gzip);
 
 const MAX_QUEUE = 4096;
-const BATCH = 8;
+const BATCH = 4;
 const MAX_INFLIGHT = 2;
 const DEBOUNCE_MS = 2000;
 const MAX_DELAY_MS = 10000;
@@ -149,8 +149,10 @@ export class Feed {
         this.resync = true;
         const columns = this.bot?.world?.getColumns?.() ?? [];
         for (const column of columns) {
-            if (Number.isFinite(column?.chunkX) && Number.isFinite(column?.chunkZ))
-                this.queue.set(`${column.chunkX},${column.chunkZ}`, { cx: column.chunkX, cz: column.chunkZ, attempts: 0 });
+            // mineflayer returns chunk coordinates as strings ("-12"), so coerce before the finite check.
+            const cx = Number(column?.chunkX), cz = Number(column?.chunkZ);
+            if (Number.isFinite(cx) && Number.isFinite(cz))
+                this.queue.set(`${cx},${cz}`, { cx, cz, attempts: 0 });
         }
         // A replace:true seen report is the matching ledger resync.
         this.seen?._heartbeat?.().catch?.(() => {});
