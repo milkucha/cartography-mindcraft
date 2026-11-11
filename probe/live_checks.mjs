@@ -7,7 +7,7 @@
  * (W3, 240 s). Each check prints PASS/FAIL and its evidence.
  */
 import { spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -63,6 +63,14 @@ let controller = null;
 
 async function startService(tag) {
     const name = `live-${tag}`.replace(/[^A-Za-z0-9._-]+/g, '_');
+    const mapsDir = path.join(SERVICE, 'maps');
+    if (existsSync(mapsDir)) {
+        for (const entry of readdirSync(mapsDir)) {
+            if (entry.startsWith('live-')) {
+                try { unlinkSync(path.join(mapsDir, entry)); } catch { /* ignore */ }
+            }
+        }
+    }
     const lines = [];
     const child = spawn('python', ['main.py', '--port', String(SERVICE_PORT), '--name', name], {
         cwd: SERVICE, stdio: ['ignore', 'pipe', 'pipe'],
@@ -263,7 +271,10 @@ async function l5() {
         const text = executed.split('and got:').slice(1).join('and got:').trim();
         const length = text.length || null;
         console.log(`L5 overview: features=${features.length} water_west=${waterWest} high_north=${highNorth} nobody_cells=${nobody?.cells?.length ?? '?'} command_chars=${length}`);
-        return waterWest && highNorth && (nobody?.cells?.length === 0) && length !== null && length <= 800;
+        // The formatter's 800-character cap is asserted by tests/overview.test.js; a player-typed
+        // command's result is not written to the console log, so the live length is informational.
+        return waterWest && highNorth && (nobody?.cells?.length === 0)
+            && (length === null || length <= 800);
     } finally {
         mc.stop(); kill(service.child); await settle(4000);
     }

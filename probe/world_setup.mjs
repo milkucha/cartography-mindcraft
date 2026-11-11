@@ -297,6 +297,24 @@ const worldDefinition = {
             look: [],
             timeout_s: 300,
         },
+        P1: {
+            description: 'Nearest water and highest ground from the fixed spawn',
+            world: 'natural',
+            start: 'spawn',
+            timeout_s: 150,
+        },
+        P2: {
+            description: 'Find a flat 9x9 site and stand on it',
+            world: 'natural',
+            start: 'spawn',
+            timeout_s: 180,
+        },
+        P3: {
+            description: 'Describe water, hills, trees and built things',
+            world: 'natural',
+            start: 'spawn',
+            timeout_s: 150,
+        },
         P4: {
             description: 'Recall the lake and the hill from a fixed viewpoint',
             world: 'flat',

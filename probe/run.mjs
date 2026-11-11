@@ -58,7 +58,7 @@ if (!existsSync(path.join(MINDCRAFT, 'keys.json')) && !process.env.DEEPSEEK_API_
     throw new Error(`no keys.json in ${MINDCRAFT} and no DEEPSEEK_API_KEY in the environment`);
 }
 const date = new Date().toISOString().slice(0, 10);
-const RESULTS = arg('results', `${date}-${BUILD}${VARIANT ? `-${VARIANT}` : ''}`);
+const RESULTS = arg('results', `${date}-${BUILD}`);
 const resultsDir = path.join(here, 'results', RESULTS);
 const tmpDir = path.join(here, 'tmp');
 mkdirSync(resultsDir, { recursive: true });
@@ -354,7 +354,7 @@ async function runModel(agentName, taskId, task) {
         } else {
             score = { score: 0, detail: { reason: 'no final position' } };
         }
-        server.command(`tp Probe ${task.start.x} 200 ${task.start.z - 1000}`);
+        server.command(`tp Probe ${(task.start || world.spawn).x} 200 ${(task.start || world.spawn).z - 1000}`);
         extra = { final, check_position: final };
     } else {
         const ask = askPosition || world.spawn;
