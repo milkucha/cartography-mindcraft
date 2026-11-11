@@ -86,8 +86,10 @@ export function shouldRoute(agent, target) {
     if (hdist(pos.x, pos.z, target.x, target.z) < WAYPOINT_REACHED) return no('already there');
     if (target.y === null || target.y === undefined || !Number.isFinite(target.y)) return true;
     const loaded = agent.bot?.world?.getColumn?.(Math.floor(target.x) >> 4, Math.floor(target.z) >> 4);
-    const far = isFarTarget(agent.bot, target.x, target.z);
-    if (debug) console.log(`[route] shouldRoute=${far} target chunk (${Math.floor(target.x) >> 4},${Math.floor(target.z) >> 4}) loaded=${loaded === undefined ? 'undefined' : Boolean(loaded)}`);
+    const dist = hdist(pos.x, pos.z, target.x, target.z);
+    // a loaded target is plain-pathed only when it is near; a loaded but distant one still routes
+    const far = isFarTarget(agent.bot, target.x, target.z) || (Boolean(loaded) && dist >= NEAR_DISTANCE);
+    if (debug) console.log(`[route] shouldRoute=${far} target chunk (${Math.floor(target.x) >> 4},${Math.floor(target.z) >> 4}) loaded=${loaded === undefined ? 'undefined' : Boolean(loaded)} dist=${round(dist)}`);
     return far;
 }
 
@@ -152,6 +154,7 @@ class Trip {
         this.announced = new Set(); // places/settlements/players already handed back for
         this.lastHealth = this.bot.health;
         this.lastPlanDistance = null;
+        this.lastPlanComplete = false;
         this.lastLegLength = 0;
         this.lastSettlementCheck = -Infinity;
         this.chatted = null;        // speaker who spoke during the trip
@@ -432,7 +435,7 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
 
             // substantial reroute: the new plan is much longer than what was left of the old one
             // (never while following a shore: the detour is the point)
-            if (!plan.shore && trip.lastPlanDistance !== null && Number.isFinite(plan.distance)) {
+            if (!plan.shore && trip.lastPlanComplete && trip.lastPlanDistance !== null && Number.isFinite(plan.distance)) {
                 const expected = Math.max(0, trip.lastPlanDistance - trip.lastLegLength);
                 if (plan.distance > expected + HANDBACK.rerouteExtra && plan.distance > expected * HANDBACK.rerouteFactor) {
                     trip.lastPlanDistance = plan.distance;
@@ -440,6 +443,7 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
                 }
             }
             trip.lastPlanDistance = plan.shore ? null : (plan.distance ?? null);
+            trip.lastPlanComplete = plan.status === 'complete';
 
             if (plan.status === 'blocked') {
                 return handBack(trip, 'blocked', 'route_blocked', plan.reason === 'start_unexplored'

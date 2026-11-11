@@ -256,6 +256,35 @@ test('hand back: a substantial reroute', async () => {
     assertHandBack(result, 'rerouted', /substantially longer route \(now about 600 blocks/);
 });
 
+test('a partial first plan followed by a much longer complete plan does not hand back as rerouted', async () => {
+    let n = 0;
+    const base = stepRoute();
+    const fetchRoute = async (...a) => {
+        const p = await base(...a);
+        n++;
+        if (n === 1) return { ...p, status: 'partial', blocked_by: 'water', distance: 165, remaining: 140 };
+        if (n === 2) return { ...p, distance: 381 };
+        return p;
+    };
+    const { result } = await handBackScenario({}, null, fetchRoute);
+    assert.notEqual(result?.code, 'rerouted');
+});
+
+test('a complete plan followed by a much longer one still hands back as rerouted', async () => {
+    let n = 0;
+    const base = stepRoute();
+    const fetchRoute = async (...a) => { const p = await base(...a); return ++n === 3 ? { ...p, distance: 700 } : p; };
+    const { result } = await handBackScenario({}, null, fetchRoute);
+    assertHandBack(result, 'rerouted', /substantially longer route/);
+});
+
+test('a loaded target at or beyond NEAR_DISTANCE is routed; a loaded target under it is not', () => {
+    const agent = makeAgent({ loaded: true });
+    assert.equal(shouldRoute(agent, { x: 275, y: 64, z: 0 }), true);
+    assert.equal(shouldRoute(agent, { x: 96, y: 64, z: 0 }), true);
+    assert.equal(shouldRoute(agent, { x: 95, y: 64, z: 0 }), false);
+});
+
 test('hand back: route blocked (plan blocked, and a pathfinder that cannot make progress)', async () => {
     let r = await handBackScenario({}, null, async () => ({ status: 'blocked', reason: 'start_unexplored', waypoints: [], bridges: [], detours: [] }));
     assert.equal(r.result.status, 'blocked');
