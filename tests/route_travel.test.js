@@ -541,3 +541,29 @@ test('an interrupt during a shore leg stops before any further request', async (
     assert.equal(calls, 1);
 });
 
+test('a stalled shore leg is ended, then the shore is traced', async () => {
+    const agent = makeAgent();
+    let n = 0;
+    const fetchRoute = async (a, from, to) => {
+        n++;
+        if (n === 1) return { ...completePlan({ x: 300, z: 0 }), status: 'partial', waypoints: [{ x: from.x, y: 70, z: from.z + 40, kind: 'shore' }] };
+        if (n === 2) return shorePlan(from, { dx: 40, dz: 0, side: 'left' });
+        return completePlan({ x: 300, z: 0 });
+    };
+    let legs = 0;
+    const deps = makeDeps(agent, {
+        fetchRoute,
+        legTimeoutMs: 10,
+        goTo: async (bot, x, y, z) => {
+            legs++;
+            if (legs === 1) return new Promise(() => {});   // the pathfinder stalls at the water's edge
+            bot.entity.position.x = x; bot.entity.position.z = z;
+            return true;
+        },
+    });
+    const result = await run(agent, { x: 300, y: 70, z: 0 }, deps);
+    assert.equal(result.status, 'ok');
+    assert.ok(legs >= 3, `legs ${legs}`);
+    assert.match(result.text, /followed the shoreline/);
+});
+

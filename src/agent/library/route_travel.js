@@ -23,6 +23,8 @@ export const MAX_LEGS = 80;
 export const MAX_CONSECUTIVE_FAILS = 2;
 export const FRONTIER_WAIT_MS = 2500;     // let chunk data catch up before replanning at the edge of the map
 export const MAX_FRONTIER_RETRIES = 2;
+export const LEG_TIMEOUT_MS = 45000;      // a leg that makes no progress for this long is ended
+export const SHORE_LEG_TIMEOUT_MS = 20000; // reaching the water's edge, then replanning into shore mode
 export const SHORE_BUDGET = 150;          // blocks of shore walked without progress before trying the other side
 export const SHORE_PROGRESS = 8;          // blocks the straight-line distance to the target must drop to count
 export const SHORE_TRIP_MAX = 600;        // blocks of shore-following per trip, both sides together
@@ -378,6 +380,7 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
             if (interrupted(bot)) return handBack(trip, 'cancelled', 'interrupted', 'you were interrupted');
             const pos = bot.entity.position;
             const rem = hdist(pos.x, pos.z, target.x, target.z);
+            if (cfg(agent, 'topography_debug', false)) console.log(`[route] loop ${leg} at (${Math.round(pos.x)},${Math.round(pos.z)})`);
 
             const shoreOpts = { shore: trip.shoreSide ?? 'auto' };
             if (trip.shore) shoreOpts.shoreFrom = trip.shore.entryRemaining;
@@ -389,6 +392,12 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
                 return null;
             }
             if (interrupted(bot)) return handBack(trip, 'cancelled', 'interrupted', 'you were interrupted');
+            if (cfg(agent, 'topography_debug', false)) {
+                const shore = plan.shore ? `${plan.shore.side}/${plan.shore.end}` : '-';
+                const first = plan.waypoints[0], last = plan.waypoints[plan.waypoints.length - 1];
+                const where = wp => wp ? `${Math.round(wp.x)},${wp.y},${Math.round(wp.z)}/${wp.kind}` : '-';
+                console.log(`[route] ${plan.status}${plan.reason ? `/${plan.reason}` : ''} blocked_by=${plan.blocked_by ?? '-'} shore=${shore} wps=${plan.waypoints.length} rem=${plan.remaining ?? '-'} first=${where(first)} last=${where(last)}`);
+            }
             noteDetours(trip, plan);
             trackBridges(trip, plan);
             if (leg === 0) bridgeProgress(trip, pos.x, pos.z, true); // standing at a bridge end counts as entering it
@@ -470,13 +479,38 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
             const from = { x: pos.x, z: pos.z };
             trip.alert = null;
             const stopWatch = startWatcher(trip);
+            const debug = cfg(agent, 'topography_debug', false);
+            if (debug) console.log(`[route] leg ${wp.kind} to (${Math.round(wp.x)},${wp.z}) from (${Math.round(pos.x)},${Math.round(pos.z)})`);
             let ok;
+            let legTimer = null;
+            let timedOut = false;
             try {
-                ok = await deps.goTo(bot, wp.x, legTargetY, wp.z, legCloseness);
-            } finally { stopWatch(); }
+                ok = await Promise.race([
+                    deps.goTo(bot, wp.x, legTargetY, wp.z, legCloseness),
+                    new Promise(resolve => {
+                        legTimer = setTimeout(() => {
+                            timedOut = true;
+                            try { bot.pathfinder?.stop?.(); } catch { /* ignore */ }
+                            if (debug) console.log(`[route] leg timeout ${wp.kind} at (${Math.round(wp.x)},${wp.z})`);
+                            resolve(false);
+                        }, deps.legTimeoutMs ?? (wp.kind === 'shore' ? SHORE_LEG_TIMEOUT_MS : LEG_TIMEOUT_MS));
+                    }),
+                ]);
+            } finally {
+                if (legTimer) clearTimeout(legTimer);
+                stopWatch();
+            }
             trip.legs++; // counted before the ownership check so a cut-short trip is still reported
             const after = bot.entity.position;
             const moved = hdist(from.x, from.z, after.x, after.z);
+            if (debug) console.log(`[route] leg end ok=${ok} timedOut=${timedOut} moved=${moved.toFixed(1)} at (${Math.round(after.x)},${Math.round(after.z)})`);
+            if (timedOut) {
+                if (wp.kind === 'shore') {
+                    ok = true;   // we are at the water's edge; the next plan can trace the shore
+                } else if (wp.kind === 'shore_follow' && trip.shore) {
+                    trip.shore.walked += SHORE_BUDGET;   // this shore cannot be walked here: try the other side
+                }
+            }
             trip.walked += moved;
             trip.lastLegLength = moved;
             if (interrupted(bot)) return handBack(trip, 'cancelled', 'interrupted', 'you were interrupted');
@@ -528,11 +562,13 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
             }
 
             // hand-back moments, most urgent first
+            if (debug) console.log('[route] hand-back checks');
             const reason = trip.alert
                 ?? vitalsReason(trip)
                 ?? playerReason(trip)
                 ?? (await placeReason(trip, after))
                 ?? nightReason(trip, remaining);
+            if (debug) console.log(`[route] checks done reason=${reason ?? '-'}`);
             if (reason) return handBack(trip, 'partial', 'handback', reason);
         }
         // fell out of the loop: either the cell is reached (break) or the leg cap
