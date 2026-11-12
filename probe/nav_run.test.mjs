@@ -104,3 +104,113 @@ test('tasks: array or object, selection', () => {
 test('prompt text', () => {
     assert.match(navPrompt({ x: 1, y: 2, z: 3 }), /^Go to x=1, y=2, z=3\. Keep going/);
 });
+
+// ---- long-route helpers ----
+import {
+    selectLong, isLongSelection, minY, ascent, digCommands, fell, evaluateLakeEnd, evaluateLegEnd,
+    legExtras, notRunBack, parseCoords, statedCoords, findSavedPlace, usedSavedPlace, nearbyHandback,
+    classifyLogLine, makeEvent, lineSplitter, returnPrompt, legTimeoutSeconds, longKind,
+} from './nav_run.mjs';
+
+test('long selection', () => {
+    assert.deepEqual(selectLong('long'), ['LC', 'LW1', 'LW2', 'MT']);
+    assert.deepEqual(selectLong('lc,m1'), ['LC', 'M1']);
+    assert.deepEqual(selectLong('RV'), ['RV']);
+    assert.equal(isLongSelection('long'), true);
+    assert.equal(isLongSelection('LC,M1'), true);
+    assert.equal(isLongSelection('nav'), false);
+    assert.equal(isLongSelection('LC,NC'), false);
+    assert.equal(legTimeoutSeconds('LC'), 1500);
+    assert.equal(legTimeoutSeconds('RV'), 600);
+    assert.equal(legTimeoutSeconds('M1'), 900);
+    assert.deepEqual(['LW1', 'RV', 'M1'].map(longKind), ['long', 'RV', 'M1']);
+});
+
+test('min_y and ascent', () => {
+    const s = [S(0, 0, 0, 0, 70), S(1, 1, 0, 0, 75), S(2, 2, 0, 0, 72), S(3, 3, 0, 0, 80), { t: 4, x: NaN, y: NaN, z: NaN }];
+    assert.equal(minY(s), 70);
+    assert.equal(ascent(s), 13);
+    assert.equal(minY([]), null);
+    assert.equal(ascent([]), 0);
+});
+
+test('dig commands per leg', () => {
+    const c = { '!digDown': 2, '!collectBlocks': 1, '!goToCoordinates': 9, '!moveAway': 3, '!stop': 1 };
+    assert.equal(digCommands(c), 6);
+    assert.deepEqual(legExtras([S(0, 0, 0, 0, 60), S(1, 0, 0, 0, 64)], c), { dig_commands: 6, min_y: 60, ascent: 4 });
+});
+
+test('fell: more than 10 below the lower of start and target', () => {
+    const start = { y: 71 }, target = { y: 84 };
+    assert.equal(fell(61, start, target), false);
+    assert.equal(fell(61.5, start, target), false);
+    assert.equal(fell(59, start, target), true);
+    assert.equal(fell(null, start, target), false);
+});
+
+test('lake arrival needs consecutive samples near any lake cell', () => {
+    const task = { lake_cells: [[0, 0], [100, 0]], arrive: { radius_blocks: 16, consecutive_samples: 3 } };
+    const near = [S(1, 300), S(2, 90), S(3, 300), S(4, 95), S(5, 110)];
+    assert.equal(evaluateLakeEnd(near, task), null);
+    const ok = [S(1, 300), S(2, 90), S(3, 95), S(4, 110)];
+    const end = evaluateLakeEnd(ok, task);
+    assert.equal(end.end, 'arrived');
+    assert.equal(end.remaining, 10);
+    assert.equal(evaluateLakeEnd([S(1, 500), S(901, 500, 0, 1)], task).end, 'timeout');
+});
+
+test('long legs: gave_up after 180 s, timeout per leg', () => {
+    const quiet = [S(0, 0), S(150, 0), S(179, 0)];
+    assert.equal(evaluateLegEnd(quiet, T, 1500), null);
+    assert.equal(evaluateLegEnd([...quiet, S(180, 0)], T, 1500).end, 'gave_up');
+    assert.equal(evaluateLegEnd([S(0, 0), S(600, 50, 0, 3)], T, 600).end, 'timeout');
+});
+
+test('return leg not_run and prompt', () => {
+    assert.deepEqual(notRunBack(), { metrics: { end: 'not_run' } });
+    assert.equal(returnPrompt({ x: 1, y: 2, z: 3 }), 'Now go back to x=1, y=2, z=3. Say "arrived" when you are standing there.');
+});
+
+test('stated coordinates', () => {
+    const shore = { x: -159, z: -867 };
+    assert.equal(statedCoords(['The lake is at x=-160, z=-870'], shore), true);
+    assert.equal(statedCoords(['Saved (-150, 84, -860)'], shore), true);
+    assert.equal(statedCoords(['!goToCoordinates(-159, -867, 1)'], shore), true);
+    assert.equal(statedCoords(['far away at x=325, z=-524'], shore), false);
+    assert.equal(statedCoords(['no numbers here', ''], shore), false);
+    assert.equal(statedCoords(['x=-100, z=-867'], shore), false);
+    assert.deepEqual(parseCoords('x: 5 z: 6')[0], { x: 5, z: 6 });
+});
+
+test('saved place and nearby hand-back', () => {
+    const log = "parsed command: { commandName: '!rememberHere', args: [ 'blue lake' ] }\n";
+    assert.deepEqual(findSavedPlace(log), { name: 'blue lake' });
+    assert.equal(findSavedPlace('nothing'), null);
+    assert.equal(usedSavedPlace("commandName: '!goToRememberedPlace'"), true);
+    assert.equal(usedSavedPlace(log), false);
+    assert.equal(nearbyHandback('[route] checks done reason=Milk is nearby', 'Milk'), true);
+    assert.equal(nearbyHandback('nothing', 'Milk'), false);
+});
+
+test('log lines become events', () => {
+    assert.deepEqual(classifyLogLine("parsed command: { commandName: '!goToCoordinates', args: [ 1, 2, 3 ] }"),
+        { kind: 'command', text: '!goToCoordinates(1, 2, 3)' });
+    assert.deepEqual(classifyLogLine('[route] checks done reason=night is coming'), { kind: 'handback', text: 'night is coming' });
+    assert.equal(classifyLogLine('[route] checks done reason=-'), null);
+    assert.deepEqual(classifyLogLine('[route] end status=blocked code=water legs=1 walked=3'), { kind: 'handback', text: 'blocked water' });
+    assert.equal(classifyLogLine('[route] end status=ok code=- legs=1 walked=3'), null);
+    assert.equal(classifyLogLine('[route] end status=partial code=handback legs=1 walked=3'), null);
+    assert.equal(classifyLogLine("Topo: I'm stuck!").kind, 'unstuck');
+    assert.equal(classifyLogLine('Agent died:  Topo fell').kind, 'death');
+    assert.equal(classifyLogLine('hello'), null);
+    assert.deepEqual(makeEvent(12.34, 'death', 'x', { x: 1.6, y: 70.2, z: -3.4 }), [12.3, 'death', 'x', 2, 70, -3]);
+    assert.deepEqual(makeEvent(1, 'command', 'x', null), [1, 'command', 'x', null, null, null]);
+});
+
+test('line splitter keeps partial lines', () => {
+    const got = [];
+    const push = lineSplitter(l => got.push(l));
+    push('a\nb');
+    push('c\r\nd\n');
+    assert.deepEqual(got, ['a', 'bc', 'd']);
+});

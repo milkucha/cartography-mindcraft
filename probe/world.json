@@ -12,6 +12,14 @@
       "level_type": "minecraft:normal",
       "view_distance": 16
     },
+    "long": {
+      "seed": "6542604540806855638",
+      "dir": "C:/Users/milkucha/AppData/Local/Temp/opencode/seed-6542604540806855638",
+      "level_type": "minecraft:normal",
+      "view_distance": 16,
+      "difficulty": "peaceful",
+      "day_cycle": "natural"
+    },
     "flat": {
       "dir": "C:/Users/milkucha/AppData/Local/Temp/opencode/flat-1",
       "level_type": "minecraft:flat",
