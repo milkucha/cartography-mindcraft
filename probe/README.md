@@ -89,6 +89,8 @@ positions come from the server console (`data get entity <name> Pos`), not the
 controller's view. Arrival is within 3 horizontal blocks; a stuck event is 15 s
 with less than 2 blocks of movement.
 
+(The flat-world W1 to W3 walks are superseded for routing by the model-driven natural-world retest below.)
+
 Before a navigation run the probe pre-loads the task's look points for both
 agents (`tp`, 8 s, back), moves the controller to spectator mode 1000 blocks
 away, and for Topo waits until `/seen_stats` is non-zero and unchanged for 5 s
@@ -141,3 +143,27 @@ output at most 800 characters).
   silently drops every column on the baseline.
 - A dry run of every task (`--runs 1 --results dryrun`) catches harness errors
   and is not reported.
+
+## Natural-world navigation retest
+
+The controller says one plain-language instruction (`Go to x=<X>, y=<Y>, z=<Z>. Keep going until you are there; if the way is blocked, find another way. Say "arrived" when you are standing there.`) and never speaks again; the model drives. Agents are in survival on a natural seed-0 world, difficulty peaceful. Ends: arrived (within 5 blocks for 3 s), gave_up (120 s without 2 blocks of movement and no model request), timeout (600 s). Topo's probe profile sets `topography_routing: true`.
+
+```powershell
+# scan a 1536x1536 region around spawn in 4-block cells and pick the routes
+node probe/nav_scan.mjs [--region 2560] [--force] [--pick-only]
+# run: NC and NR cold; NL1 and NL2 cold and seen (seen = teleport along the land detour first)
+node probe/run.mjs --tasks nav [--tasks NL1,NL2] [--nav-variants cold,seen] [--agents Topo] --runs 3 --feed bot --build release --results <name>
+# summary table, route facts, rules R1-R4 and the verdict
+node probe/report.mjs probe/results/<name> --nav     # writes nav-summary.md
+```
+
+Needs `MC_TEST_SERVER_JAR`. Files: `nav_scan.mjs` (scan), `nav_pick.mjs` (picks NC no water, NR river, NL1 lake with longest water run below 120 blocks, NL2 at or above 120, nearest spawn first), `nav_tasks.json` (the picked routes), `natural_map.json` (the scan output; gitignored), `nav_run.mjs` (one trip: start, instruction, end detection, trip log), `nav_verdict.mjs` (R1 to R4 and the verdict), and `report.mjs --nav` (formats them).
+
+Verdict rules, per task-variant and agent (A arrivals of 3, D deaths, G gave-ups, "went around" = water time <= 10 s):
+
+- R1 completes the task: every task-variant A_topo >= A_vanilla - 1, and total A_topo >= total A_vanilla.
+- R2 no extra mistakes: total D_topo <= D_vanilla, total G_topo <= G_vanilla, no Topo error record.
+- R3 player-like on the big lake: Topo went around in at least 2 of 3 runs in each NL2 variant.
+- R4 cost: median Topo tokens <= 2x Vanilla's.
+
+SHIP ON = all pass; KEEP EXPERIMENTAL = R1 and R2 pass, another fails; WORSE THAN PLAIN = R1 or R2 fails. Time, path and water time are reported, not judged. The verdict is a recommendation.
