@@ -82,3 +82,10 @@ test('writers produce files from a results directory', () => {
         balanced(fs.readFileSync(a[0], 'utf8'));
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('trackSegments breaks the line at a respawn jump', async () => {
+    const { trackSegments } = await import('./nav_tracks.mjs');
+    const segs = trackSegments([[0, 0, 64, 0], [1, 3, 64, 0], [2, 200, 64, 0], [3, 203, 64, 0]]);
+    assert.equal(segs.length, 2);
+    assert.deepEqual(segs.map(s => s.length), [2, 2]);
+});

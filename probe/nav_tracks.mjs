@@ -136,6 +136,21 @@ export function mapLayer(map, crop, width = 760) {
 export const pt = (crop, scale, x, z) => `${f1((x - crop.x0) * scale)},${f1((z - crop.z0) * scale)}`;
 export const polyline = (crop, scale, samples) => samples.map(s => pt(crop, scale, s[1], s[3])).join(' ');
 
+/** Split samples where the agent jumped more than `limit` blocks in one sample (respawn, teleport). */
+export function trackSegments(samples, limit = 30) {
+    const segs = [];
+    let cur = [];
+    for (let i = 0; i < samples.length; i++) {
+        if (i && Math.hypot(samples[i][1] - samples[i - 1][1], samples[i][3] - samples[i - 1][3]) > limit) {
+            if (cur.length) segs.push(cur);
+            cur = [];
+        }
+        cur.push(samples[i]);
+    }
+    if (cur.length) segs.push(cur);
+    return segs;
+}
+
 export function markerSvg(kind, px, py) {
     if (kind === 'death')
         return `<g class="mk" transform="translate(${px},${py})"><path d="M-6,-6L6,6M6,-6L-6,6" stroke="#fff" stroke-width="5" stroke-linecap="round"/><path d="M-6,-6L6,6M6,-6L-6,6" stroke="#c92a2a" stroke-width="2.5" stroke-linecap="round"/></g>`;
@@ -224,11 +239,14 @@ export function buildTrackSvg(map, task, list, title) {
     for (const r of list) {
         const col = colorOf(r.agent);
         const base = 'fill="none" stroke-linejoin="round" stroke-linecap="round"';
-        const pts = polyline(crop, layer.scale, r.samples);
-        body.push(`<polyline class="halo" points="${pts}" ${base} stroke="#fff" stroke-width="4" stroke-opacity="0.55"/>`);
-        body.push(`<polyline class="track" data-agent="${esc(r.agent)}" data-run="${esc(r.run ?? '')}" points="${pts}" ${base} stroke="${col}" stroke-width="2" stroke-opacity="0.9"/>`);
+        for (const seg of trackSegments(r.samples)) {
+            const pts = polyline(crop, layer.scale, seg);
+            body.push(`<polyline class="halo" points="${pts}" ${base} stroke="#fff" stroke-width="4" stroke-opacity="0.55"/>`);
+            body.push(`<polyline class="track" data-agent="${esc(r.agent)}" data-run="${esc(r.run ?? '')}" points="${pts}" ${base} stroke="${col}" stroke-width="2" stroke-opacity="0.9"/>`);
+        }
         if (r.back && Array.isArray(r.back.samples) && r.back.samples.length)
-            body.push(`<polyline class="back" data-agent="${esc(r.agent)}" data-run="${esc(r.run ?? '')}" points="${polyline(crop, layer.scale, r.back.samples)}" ${base} stroke="${col}" stroke-width="2" stroke-dasharray="6 4" stroke-opacity="0.9"/>`);
+            for (const seg of trackSegments(r.back.samples))
+                body.push(`<polyline class="back" data-agent="${esc(r.agent)}" data-run="${esc(r.run ?? '')}" points="${polyline(crop, layer.scale, seg)}" ${base} stroke="${col}" stroke-width="2" stroke-dasharray="6 4" stroke-opacity="0.9"/>`);
     }
     for (const r of list) for (const m of markersOf(r)) {
         const [px, py] = pt(crop, layer.scale, m.x, m.z).split(',');
