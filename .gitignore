@@ -34,3 +34,4 @@ probe/tmp/
 probe/results/
 probe/*.log
 probe/natural_map.json
+probe/long_map.json
