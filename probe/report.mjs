@@ -12,6 +12,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { summarise, verdict } from './nav_verdict.mjs';
+import { evaluate as evaluateLong, LONG_TASKS } from './long_verdict.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -25,6 +26,7 @@ function newestDir() {
 }
 
 const navMode = process.argv.includes('--nav');
+const longMode = process.argv.includes('--long');
 const dirArg = process.argv.slice(2).find(a => !a.startsWith('--'));
 const dir = dirArg ? path.resolve(dirArg) : newestDir();
 if (!dir) {
@@ -40,6 +42,51 @@ if (navMode) {
     console.log(out);
     writeFileSync(path.join(dir, 'nav-summary.md'), out + '\n');
     process.exit(0);
+}
+
+if (longMode) {
+    const out = longReport(records, dir);
+    console.log(out);
+    writeFileSync(path.join(dir, 'long-summary.md'), out + '\n');
+    process.exit(0);
+}
+
+function longReport(recs, directory) {
+    const f = v => (v === null || v === undefined ? '-' : String(Math.round(v * 100) / 100));
+    const res = evaluateLong(recs);
+    const lines = [`# Long-route test: ${path.basename(directory)}`, ''];
+    lines.push('| Task | Agent | Runs | Arrived out | Arrived back | Median s | Deaths | Gave up | Tokens | Dig cmds | Median ascent | Median water s | Falls |');
+    lines.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+    for (const task of [...LONG_TASKS, 'RV', 'M1']) {
+        for (const agent of ['Vanilla', 'Topo']) {
+            const c = res.cells[task]?.[agent];
+            if (!c) continue;
+            lines.push(`| ${task} | ${agent} | ${c.runs} | ${c.outArrived}/${c.runs} | ${c.backArrived}/${c.backRuns} | ${f(c.medianSeconds)} | ${c.deaths} | ${c.gaveUp} | ${c.tokens} | ${c.digCommands} | ${f(c.medianAscent)} | ${f(c.medianWater)} | ${c.falls} |`);
+        }
+    }
+    lines.push('', '## Claims', '', '| Claim | Result | Numbers |', '|---|---|---|');
+    for (const cl of res.claims) lines.push(`| ${cl.name} | ${cl.status} | ${JSON.stringify(cl.numbers)} |`);
+    lines.push('', 'A claim that is not supported is "not shown". Time is reported, never judged.');
+    lines.push('', '## Walk to a remembered place (M1)', '');
+    const m1 = Object.entries(res.m1);
+    if (m1.length) {
+        lines.push('| Agent | Runs | Arrived | Saved place (arrived) | No saved place (arrived) | Stated coords (arrived) | Used saved place (arrived) |', '|---|---|---|---|---|---|---|');
+        const cell = x => `${x.n} (${x.arrived})`;
+        for (const [agent, m] of m1) lines.push(`| ${agent} | ${m.runs} | ${m.arrived} | ${cell(m.saved_place)} | ${cell(m.no_saved_place)} | ${cell(m.stated_coords)} | ${cell(m.used_saved_place)} |`);
+    } else {
+        lines.push('No M1 runs.');
+    }
+    lines.push('', '## Legs that did not arrive', '');
+    if (res.nonArrivals.length) {
+        for (const n of res.nonArrivals) lines.push(`- ${n.task} ${n.agent} run ${n.run} ${n.leg}: ${n.end}${n.routeTail.length ? `; route: ${n.routeTail.join(' | ')}` : ''}`);
+    } else {
+        lines.push('None.');
+    }
+    if (res.errors.length) {
+        lines.push('', '## Error records (not counted)', '');
+        for (const e of res.errors) lines.push(`- ${e.task} ${e.agent} run ${e.run}: ${e.error}`);
+    }
+    return lines.join('\n');
 }
 
 function navReport(recs, directory) {
