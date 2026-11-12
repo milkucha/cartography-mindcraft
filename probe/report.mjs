@@ -12,7 +12,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { summarise, verdict } from './nav_verdict.mjs';
-import { evaluate as evaluateLong, LONG_TASKS } from './long_verdict.mjs';
+import { evaluate as evaluateLong, TABLE_TASKS } from './long_verdict.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -55,13 +55,13 @@ function longReport(recs, directory) {
     const f = v => (v === null || v === undefined ? '-' : String(Math.round(v * 100) / 100));
     const res = evaluateLong(recs);
     const lines = [`# Long-route test: ${path.basename(directory)}`, ''];
-    lines.push('| Task | Agent | Runs | Arrived out | Arrived back | Median s | Deaths | Gave up | Tokens | Dig cmds | Median ascent | Median water s | Falls |');
-    lines.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|');
-    for (const task of [...LONG_TASKS, 'RV', 'M1']) {
+    lines.push('| Task | Agent | Runs | Arrived out | Arrived back | Median s | Deaths | Gave up | Said "arrived" elsewhere | Tokens | Dig cmds | Median ascent | Median water s | Reached ravine | Falls |');
+    lines.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+    for (const task of TABLE_TASKS) {
         for (const agent of ['Vanilla', 'Topo']) {
             const c = res.cells[task]?.[agent];
             if (!c) continue;
-            lines.push(`| ${task} | ${agent} | ${c.runs} | ${c.outArrived}/${c.runs} | ${c.backArrived}/${c.backRuns} | ${f(c.medianSeconds)} | ${c.deaths} | ${c.gaveUp} | ${c.tokens} | ${c.digCommands} | ${f(c.medianAscent)} | ${f(c.medianWater)} | ${c.falls} |`);
+            lines.push(`| ${task} | ${agent} | ${c.runs} | ${c.outArrived}/${c.runs} | ${c.backArrived}/${c.backRuns} | ${f(c.medianSeconds)} | ${c.deaths} | ${c.gaveUp} | ${c.claimedWrong} | ${c.tokens} | ${c.digCommands} | ${f(c.medianAscent)} | ${f(c.medianWater)} | ${task === 'RV' ? c.reachedRavine : '-'} | ${c.falls} |`);
         }
     }
     lines.push('', '## Claims', '', '| Claim | Result | Numbers |', '|---|---|---|');

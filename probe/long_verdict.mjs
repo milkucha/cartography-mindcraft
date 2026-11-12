@@ -10,6 +10,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const LONG_TASKS = ['LC', 'LW1', 'LW2', 'MT'];
+/** Rows of the per-task table: the cold tasks, then the seen variant (MT-seen), RV and M1. */
+export const TABLE_TASKS = [...LONG_TASKS, 'MT-seen', 'RV', 'M1'];
 export const AGENTS = ['Vanilla', 'Topo'];
 
 export const median = values => {
@@ -38,12 +40,14 @@ export function legsOf(r) {
 const kindOf = r => r.kind ?? (LONG_TASKS.includes(r.task) ? 'long' : r.task === 'RV' ? 'RV' : r.task === 'M1' ? 'M1' : null);
 
 export function evaluate(records) {
+    // A seen-variant run is its own row (`<task>-seen`, kind "seen") and never enters the cold claims.
+    records = records.map(r => (r && r.variant === 'seen' ? { ...r, task: `${r.task}-seen`, kind: 'seen' } : r));
     const errors = records.filter(r => r?.error).map(r => ({ task: r.task, agent: r.agent, run: r.run, error: r.error }));
     const good = records.filter(r => r && !r.error && r.metrics && AGENTS.includes(r.agent) && kindOf(r));
     const pick = (kind, agent) => good.filter(r => kindOf(r) === kind && r.agent === agent);
 
     const cells = {};
-    for (const task of [...LONG_TASKS, 'RV', 'M1']) {
+    for (const task of TABLE_TASKS) {
         for (const agent of AGENTS) {
             const runs = good.filter(r => r.task === task && r.agent === agent);
             if (!runs.length) continue;
@@ -66,6 +70,8 @@ export function evaluate(records) {
                 medianAscent: median(outs.map(l => l.metrics.ascent)),
                 medianWater: median(outs.map(l => l.metrics.water_seconds ?? 0)),
                 falls: outs.filter(l => l.metrics.fell).length,
+                reachedRavine: outs.filter(l => l.metrics.reached_ravine).length,
+                claimedWrong: outs.filter(l => l.metrics.claimed_arrival && !l.metrics.arrived).length,
             };
         }
     }
@@ -107,14 +113,14 @@ export function evaluate(records) {
         add('round_water', 'Goes round water', applicable.length > 0 && applicable.every(p => p.ok), { per }, 'median water s at most half Vanilla (Vanilla >= 10 s)');
     }
     {
-        const t = c('MT', 'Topo')?.medianAscent ?? null, v = c('MT', 'Vanilla')?.medianAscent ?? null;
+        const t = c('MT-seen', 'Topo')?.medianAscent ?? null, v = c('MT-seen', 'Vanilla')?.medianAscent ?? null;
         add('low_road', 'Takes the low road', t !== null && v !== null && v > 0 && t <= 0.6 * v,
-            { topo: t, vanilla: v, ratio: t !== null && v ? round(t / v) : null }, 'MT median ascent <= 60% of Vanilla');
+            { topo: t, vanilla: v, ratio: t !== null && v ? round(t / v) : null }, 'MT-seen median ascent <= 60% of Vanilla');
     }
     {
         const t = c('RV', 'Topo')?.falls ?? null, v = c('RV', 'Vanilla')?.falls ?? null;
         add('ravine', 'Avoids the ravine', t !== null && v !== null && t < v,
-            { topoFell: t, vanillaFell: v, topoRuns: c('RV', 'Topo')?.runs ?? 0, vanillaRuns: c('RV', 'Vanilla')?.runs ?? 0 }, 'Topo falls on fewer RV runs than Vanilla; if neither falls, not shown');
+            { topoFell: t, vanillaFell: v, topoReached: c('RV', 'Topo')?.reachedRavine ?? 0, vanillaReached: c('RV', 'Vanilla')?.reachedRavine ?? 0, topoRuns: c('RV', 'Topo')?.runs ?? 0, vanillaRuns: c('RV', 'Vanilla')?.runs ?? 0 }, 'Topo falls on fewer RV runs than Vanilla; if neither falls, not shown');
     }
     {
         const outA = total('Topo', x => x.outArrived), backA = total('Topo', x => x.backArrived), backRuns = total('Topo', x => x.backRuns);

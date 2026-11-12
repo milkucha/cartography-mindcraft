@@ -74,10 +74,22 @@ test('round_water: supported / not shown', () => {
     assert.equal(status(dry, 'round_water'), 'not shown');
 });
 
-test('low_road: supported / not shown', () => {
-    const mk = ta => [...six('MT', 'Vanilla', () => ({ asc: 100 })), ...six('MT', 'Topo', () => ({ asc: ta }))];
+test('low_road: supported / not shown, from the seen variant only', () => {
+    const seen = recs => recs.map(r => ({ ...r, variant: 'seen' }));
+    const mk = ta => seen([...six('MT', 'Vanilla', () => ({ asc: 100 })), ...six('MT', 'Topo', () => ({ asc: ta }))]);
     assert.equal(status(mk(60), 'low_road'), 'supported');
     assert.equal(status(mk(61), 'low_road'), 'not shown');
+    // cold MT runs never decide the low-road claim
+    const cold = [...six('MT', 'Vanilla', () => ({ asc: 100 })), ...six('MT', 'Topo', () => ({ asc: 10 }))];
+    assert.equal(status(cold, 'low_road'), 'not shown');
+});
+
+test('seen-variant runs stay out of the cold claims and get their own row', () => {
+    const cold = six('LC', 'Topo', () => ({}));
+    const seen = six('MT', 'Topo', () => ({})).map(r => ({ ...r, variant: 'seen' }));
+    const res = evaluate([...cold, ...seen]);
+    assert.ok(res.cells['MT-seen']?.Topo);
+    assert.equal(res.cells.MT, undefined);
 });
 
 test('ravine: supported / not shown (also when neither falls)', () => {
