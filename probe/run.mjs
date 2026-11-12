@@ -108,6 +108,10 @@ const settle = ms => sleep(ms);
 
 function kill(child) {
     if (!child || child.killed) return;
+    // On Windows a killed process leaves its children (the service's decode workers) running.
+    if (process.platform === 'win32' && child.pid) {
+        try { execFileSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { stdio: 'ignore' }); return; } catch { /* fall back */ }
+    }
     try { child.kill(); } catch { /* ignore */ }
 }
 
