@@ -39,6 +39,19 @@ export function timedTrack(rec) {
     return pts;
 }
 
+/** Timed events ([t, label]) from the record's `events`, the return leg shifted like timedTrack. */
+export function timedEvents(rec) {
+    const label = e => (e[1] === 'command' ? String(e[2]) : `[${e[1]}] ${String(e[2] ?? '')}`);
+    const out = (rec.events || []).map(e => [e[0], label(e)]);
+    if (rec.back && Array.isArray(rec.back.events) && rec.back.events.length && rec.samples.length && rec.back.samples?.length) {
+        const end = rec.samples[rec.samples.length - 1][0];
+        const first = rec.back.samples[0][0];
+        const off = first < end ? end - first + 1 : 0;
+        for (const e of rec.back.events) out.push([e[0] + off, `(return) ${label(e)}`]);
+    }
+    return out.sort((a, b) => a[0] - b[0]);
+}
+
 export function buildReplayHtml(map, task, list, title) {
     const crop = groupGeometry(map, task, list);
     const layer = mapLayer(map, crop, 900);
@@ -46,6 +59,7 @@ export function buildReplayHtml(map, task, list, title) {
         agent: r.agent, run: r.run ?? '', color: colorOf(r.agent),
         pts: timedTrack(r).map(p => ({ t: p.t, x: +((p.x - crop.x0) * layer.scale).toFixed(1), z: +((p.z - crop.z0) * layer.scale).toFixed(1), y: p.y, back: !!p.back })),
         commands: commandsOf(r),
+        timed: timedEvents(r),
         end: r.metrics && r.metrics.end,
         markers: markersOf(r).map(m => ({ kind: m.kind, i: m.i, x: +((m.x - crop.x0) * layer.scale).toFixed(1), z: +((m.z - crop.z0) * layer.scale).toFixed(1) })),
     }));
@@ -87,7 +101,7 @@ svg.map{max-width:100%;height:auto;border:1px solid var(--bd)}
 <svg class="map" viewBox="0 0 ${layer.w} ${layer.h}" width="${layer.w}" height="${layer.h}" role="img" aria-label="${esc(title)}">
 <g>${layer.svg}</g><g>${lakeSvg(map, crop, layer.scale, task || {})}</g><g>${tracks}</g><g>${mk}</g><g>${startTargetSvg(crop, layer.scale, task || {})}</g><g>${dots}</g></svg>
 <div id="cmds" aria-live="polite"></div>
-<div class="note">Command lines: the run logs carry no timestamps and keep only the last lines of the model log, so commands are shown in the order issued, spread evenly over each run (approximate, not timed). Markers: x died, square gave up, diamond route hand-back (shown when the run reaches its end or death point).</div>
+<div class="note">Command lines show the latest command or event each agent's model issued at that moment (timed from the run's event log). Older records without an event log show their commands in order, spread evenly over the run. Markers: x died, square gave up, clock timed out, bubble said "arrived" elsewhere, diamond route hand-back.</div>
 <script>
 const D = ${data};
 const runs = D.runs;
@@ -113,8 +127,14 @@ function draw() {
     $('done' + k).setAttribute('points', done.join(' '));
     r.markers.forEach((m, j) => { const g = $('mk' + k + '_' + j); if (g) g.style.display = q.i >= m.i && (m.i < r.pts.length - 1 || t >= r.pts[r.pts.length - 1].t) ? '' : 'none'; });
     const end = r.pts[r.pts.length - 1].t, f = end ? Math.min(1, t / end) : 1;
-    const n = r.commands.length;
-    const cmd = n ? r.commands[Math.min(n - 1, Math.floor(f * n))] : '(no command recorded)';
+    let cmd;
+    if (r.timed.length) {
+      let last = null; for (const e of r.timed) { if (e[0] <= t) last = e; else break; }
+      cmd = last ? last[1] + ' (at ' + Math.round(last[0]) + ' s)' : '(waiting for the first command)';
+    } else {
+      const n = r.commands.length;
+      cmd = n ? r.commands[Math.min(n - 1, Math.floor(f * n))] : '(no command recorded)';
+    }
     lines.push('<div style="color:' + r.color + '">' + r.agent + ' #' + r.run + ' (' + Math.round(Math.min(t, end)) + ' s' + (t >= end ? ', ' + (r.end || 'ended') : '') + '): ' + cmd.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</div>');
   });
   $('cmds').innerHTML = lines.join('');

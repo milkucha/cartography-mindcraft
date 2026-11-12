@@ -65,7 +65,7 @@ test('replay HTML embeds the data and the command', () => {
     assert.match(html, /<!doctype html>/);
     assert.match(html, /"agent":"Topo"/);
     assert.match(html, /!goToCoordinates\(76, 70, 40, 1\)/);
-    assert.match(html, /no timestamps/);
+    assert.match(html, /spread evenly over the run/);
     assert.doesNotMatch(html, /(src|href)="https?:/);
 });
 
@@ -88,4 +88,10 @@ test('trackSegments breaks the line at a respawn jump', async () => {
     const segs = trackSegments([[0, 0, 64, 0], [1, 3, 64, 0], [2, 200, 64, 0], [3, 203, 64, 0]]);
     assert.equal(segs.length, 2);
     assert.deepEqual(segs.map(s => s.length), [2, 2]);
+});
+
+test('replay uses timed events when the record has them', async () => {
+    const { timedEvents } = await import('./nav_replay.mjs');
+    const rec = { samples: [[0, 0, 64, 0], [10, 5, 64, 0]], events: [[3, 'command', '!goToCoordinates(1, 2, 3, 1)', 0, 64, 0], [7, 'handback', 'route_blocked', 4, 64, 0]] };
+    assert.deepEqual(timedEvents(rec), [[3, '!goToCoordinates(1, 2, 3, 1)'], [7, '[handback] route_blocked']]);
 });

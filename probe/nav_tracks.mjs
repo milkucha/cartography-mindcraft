@@ -71,9 +71,15 @@ export function markersOf(r) {
         if (!j.length) out.push({ kind: 'death', i: last, x: s[last][1], y: s[last][2], z: s[last][3] });
     }
     if (m.end && m.end !== 'arrived' && m.end !== 'return_arrived')
-        out.push({ kind: 'gaveup', i: last, x: s[last][1], y: s[last][2], z: s[last][3], end: m.end });
-    if (m.handbacks > 0)
+        out.push({ kind: m.end === 'timeout' ? 'timeout' : 'gaveup', i: last, x: s[last][1], y: s[last][2], z: s[last][3], end: m.end });
+    // Hand-backs where they happened when the record carries timed events; else at the end of the track.
+    const placed = (r.events || []).filter(e => e[1] === 'handback' && Number.isFinite(e[3]) && Number.isFinite(e[5]));
+    if (placed.length)
+        for (const e of placed) out.push({ kind: 'handback', i: last, x: e[3], y: e[4], z: e[5] });
+    else if (m.handbacks > 0)
         out.push({ kind: 'handback', i: last, x: s[last][1], y: s[last][2], z: s[last][3] });
+    if (m.claimed_at && !m.arrived)
+        out.push({ kind: 'claimed', i: last, x: m.claimed_at.x, y: m.claimed_at.y, z: m.claimed_at.z });
     return out;
 }
 
@@ -154,6 +160,10 @@ export function trackSegments(samples, limit = 30) {
 export function markerSvg(kind, px, py) {
     if (kind === 'death')
         return `<g class="mk" transform="translate(${px},${py})"><path d="M-6,-6L6,6M6,-6L-6,6" stroke="#fff" stroke-width="5" stroke-linecap="round"/><path d="M-6,-6L6,6M6,-6L-6,6" stroke="#c92a2a" stroke-width="2.5" stroke-linecap="round"/></g>`;
+    if (kind === 'timeout')
+        return `<g class="mk" transform="translate(${px},${py})"><circle r="7" fill="#fff" stroke="#222" stroke-width="1.5"/><path d="M0,-4V0L3,2" stroke="#222" stroke-width="1.8" fill="none" stroke-linecap="round"/></g>`;
+    if (kind === 'claimed')
+        return `<g class="mk" transform="translate(${px},${py})"><path d="M-7,-7H7V4H1L-3,8V4H-7Z" fill="#fff" stroke="#222" stroke-width="1.5"/><text y="2" text-anchor="middle" font-size="9" font-weight="700" fill="#c92a2a">!</text></g>`;
     if (kind === 'gaveup')
         return `<g class="mk" transform="translate(${px},${py})"><rect x="-6" y="-6" width="12" height="12" fill="#fff" stroke="#222" stroke-width="1.5"/><rect x="-3" y="-3" width="6" height="6" fill="#222"/></g>`;
     return `<g class="mk" transform="translate(${px},${py})"><path d="M0,-8L8,0L0,8L-8,0Z" fill="#ffd43b" stroke="#222" stroke-width="1.5"/></g>`;
@@ -261,7 +271,7 @@ export function buildTrackSvg(map, task, list, title) {
         leg.push(`<line x1="${lx}" x2="${lx + 22}" y1="8" y2="8" stroke="${colorOf(a)}" stroke-width="3"/><text x="${lx + 28}" y="12" class="txt">${esc(a)} (${list.filter(r => r.agent === a).length} runs)</text>`);
         lx += 130;
     }
-    leg.push(`<text x="${lx}" y="12" class="txt">S start, T target; X died; square gave up; diamond hand-back; dashed = return leg</text></g>`);
+    leg.push(`<text x="${lx}" y="12" class="txt">S start, T target; X died; square gave up; clock timed out; bubble said "arrived" elsewhere; diamond hand-back; dashed = return</text></g>`);
     const profTop = legY + 28;
     const prof = profileSvg(list, layer.w, profTop);
     const height = profTop + prof.h + 12;
