@@ -97,7 +97,50 @@
       "straight_ascent": 263,
       "peak_above_ends": 126,
       "low_road_ascent": 77,
-      "low_road_blocks": 1159
+      "low_road_blocks": 1159,
+      "look": [
+        {
+          "x": 493,
+          "y": 174,
+          "z": -39
+        },
+        {
+          "x": 497,
+          "y": 221,
+          "z": -287
+        },
+        {
+          "x": 497,
+          "y": 128,
+          "z": -539
+        },
+        {
+          "x": 593,
+          "y": 134,
+          "z": 9
+        },
+        {
+          "x": 657,
+          "y": 108,
+          "z": -191
+        },
+        {
+          "x": 653,
+          "y": 94,
+          "z": -391
+        },
+        {
+          "x": 597,
+          "y": 105,
+          "z": -591
+        },
+        {
+          "x": 497,
+          "y": 93,
+          "z": -787
+        }
+      ],
+      "look_note": "seen variant (MT-seen): 3 points on the straight line, 4 on the low road, the target; each visited 8 s before the prompt, both agents"
     },
     {
       "id": "RV",

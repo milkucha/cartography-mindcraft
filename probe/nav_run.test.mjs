@@ -214,3 +214,23 @@ test('line splitter keeps partial lines', () => {
     push('c\r\nd\n');
     assert.deepEqual(got, ['a', 'bc', 'd']);
 });
+
+test('selectLong accepts seen variants of L tasks only', async () => {
+    const { selectLong, splitVariant, isLongSelection } = await import('./nav_run.mjs');
+    assert.deepEqual(selectLong('MT-seen,LC'), ['MT-seen', 'LC']);
+    assert.deepEqual(selectLong('RV-seen'), []);
+    assert.equal(isLongSelection('long,MT-seen'), true);
+    assert.deepEqual(splitVariant('MT-seen'), { id: 'MT', variant: 'seen' });
+    assert.deepEqual(splitVariant('M1'), { id: 'M1', variant: 'cold' });
+});
+
+test('reachedPoint and claimsArrival', async () => {
+    const { reachedPoint, claimsArrival } = await import('./nav_run.mjs');
+    const s = [{ x: 0, z: 0 }, { x: 50, z: 0 }, { x: NaN, z: NaN }];
+    assert.equal(reachedPoint(s, { x: 60, z: 0 }, 16), true);
+    assert.equal(reachedPoint(s, { x: 100, z: 0 }, 16), false);
+    assert.equal(reachedPoint(s, null), false);
+    assert.equal(claimsArrival('Arrived.'), true);
+    assert.equal(claimsArrival('I have not arrived yet'), false);
+    assert.equal(claimsArrival('arriving soon'), false);
+});

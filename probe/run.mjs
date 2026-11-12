@@ -10,7 +10,7 @@
  * geometry, never from the topography service.
  */
 import { spawn, execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, readdirSync, unlinkSync, appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -23,7 +23,7 @@ import { scoreP1, scoreP2, scoreP3, scoreP4 } from './score.mjs';
 import {
     loadNavTasks, selectNav, isNavSelection, evaluateEnd, pathLength, waterSeconds, deathsPattern,
     countCommands, routeEnds, countHandbacks, navPrompt,
-    isLongSelection, selectLong, longKind, legTimeoutSeconds, evaluateLegEnd, evaluateLakeEnd, legExtras, fell,
+    isLongSelection, selectLong, splitVariant, reachedPoint, claimsArrival, longKind, legTimeoutSeconds, evaluateLegEnd, evaluateLakeEnd, legExtras, fell,
     notRunBack, returnPrompt, statedCoords, findSavedPlace, usedSavedPlace, nearbyHandback, classifyLogLine,
     makeEvent, lineSplitter, normalizeNavTasks, RETURN_DELAY_SECONDS,
 } from './nav_run.mjs';
@@ -144,9 +144,15 @@ async function startService(taskId, agentName, run) {
         args.push('--db', path.join(tmpDir, `${name}.db`));
     }
     const lines = [];
+    // Full service log next to the Mindcraft logs (appended: a cold and a seen variant share a name).
+    mkdirSync(resultsDir, { recursive: true });
+    const serviceLog = path.join(resultsDir, `service-${name}.log`);
+    appendFileSync(serviceLog, `---- service start ${new Date().toISOString()} ${args.join(' ')}\n`);
     const child = spawn('python', args, { cwd: SERVICE, stdio: ['ignore', 'pipe', 'pipe'] });
     const onData = (data) => {
-        for (const line of String(data).split(/\r?\n/))
+        const text = String(data);
+        try { appendFileSync(serviceLog, text); } catch { /* logging only */ }
+        for (const line of text.split(/\r?\n/))
             if (line) lines.push(line);
     };
     child.stdout.on('data', onData);
@@ -712,6 +718,13 @@ async function runLeg({ agentName, mc, service, navMap, prompt, endFn, deathsBef
     });
     const samples = [];
     let outcome = null;
+    let claimed = null;
+    const onClaim = (username, message) => {
+        if (claimed || username !== agentName || !claimsArrival(message)) return;
+        const p = tracker.pos;
+        claimed = { t: Math.round((Date.now() - began) / 1000), x: p ? Math.round(p.x) : null, y: p ? Math.round(p.y) : null, z: p ? Math.round(p.z) : null };
+    };
+    controller.on('chat', onClaim);
     try {
         controller.chat(prompt);
         while (!outcome) {
@@ -726,6 +739,7 @@ async function runLeg({ agentName, mc, service, navMap, prompt, endFn, deathsBef
         }
     } finally {
         stopEvents();
+        controller.removeListener('chat', onClaim);
     }
     const match = await server.query(`scoreboard players get ${agentName} deaths`, deathsPattern(agentName), 3000);
     const deathsTotal = match ? Number(match[1]) : null;
@@ -746,6 +760,8 @@ async function runLeg({ agentName, mc, service, navMap, prompt, endFn, deathsBef
         handbacks: agentName === 'Topo' ? countHandbacks(ends) : 0,
         route_results: ends,
         ...legExtras(valid, commands),
+        claimed_arrival: !!claimed,
+        claimed_at: claimed,
     };
     return {
         metrics,
@@ -755,6 +771,7 @@ async function runLeg({ agentName, mc, service, navMap, prompt, endFn, deathsBef
         events,
         deathsTotal,
         runLog,
+        valid,
     };
 }
 
@@ -771,9 +788,9 @@ async function fetchOverview(agentName, point) {
     }
 }
 
-async function runLongOnce(taskId, agentName, run, task, navMap) {
+async function runLongOnce(taskId, agentName, run, task, navMap, variant = 'cold') {
     const kind = longKind(taskId);
-    const tag = `${taskId}-cold`;
+    const tag = `${taskId}-${variant}`;
     const isM1 = kind === 'M1';
     const start = isM1 ? task.shore : task.start;
     const target = task.target;
@@ -799,7 +816,7 @@ async function runLongOnce(taskId, agentName, run, task, navMap) {
         server.command(`scoreboard players set ${agentName} deaths 0`);
         const args = { agentName, mc, service, navMap, tracker, onTick };
         const record = {
-            build: BUILD, feed: FEED, variant: 'cold', task: taskId, kind, agent: agentName, run,
+            build: BUILD, feed: FEED, variant, task: taskId, kind, agent: agentName, run,
             at: new Date().toISOString(),
             routing: agentName === 'Topo',
             showcase: SHOWCASE || undefined,
@@ -849,6 +866,20 @@ async function runLongOnce(taskId, agentName, run, task, navMap) {
                 stopSaved();
             }
         } else {
+            if (variant === 'seen') {
+                // Seen variant: a look round the task's area first (same tour for both agents).
+                for (const point of task.look || []) {
+                    server.command(`tp ${agentName} ${point.x} ${point.y} ${point.z}`);
+                    await settle(8000);
+                }
+                server.command(`tp ${agentName} ${start.x} ${start.y} ${start.z}`);
+                await waitFor(async () => {
+                    const p = await worldPosition(agentName);
+                    return p && hdist(p, start) <= 6;
+                }, 30000, `${agentName} back at the start`);
+                await settle(3000);
+                record.looked = (task.look || []).length;
+            }
             if (agentName === 'Topo') await settleTopo(agentName, start);
             placeWatcher(agentName);
             const timeoutS = legTimeoutSeconds(taskId);
@@ -856,7 +887,10 @@ async function runLongOnce(taskId, agentName, run, task, navMap) {
                 ...args, prompt: navPrompt(target), deathsBefore: 0,
                 endFn: samples => evaluateLegEnd(samples, target, timeoutS),
             });
-            if (kind === 'RV') out.metrics.fell = fell(out.metrics.min_y, task.start, task.target);
+            if (kind === 'RV') {
+                out.metrics.fell = fell(out.metrics.min_y, task.start, task.target);
+                out.metrics.reached_ravine = reachedPoint(out.valid, task.trench_at, 20);
+            }
             Object.assign(record, legRecord(out));
             if (kind === 'long') {
                 if (out.metrics.arrived) {
@@ -874,7 +908,7 @@ async function runLongOnce(taskId, agentName, run, task, navMap) {
         if (WATCH) record.watcher_kept_away = keepAway;
         record.service_tail = service.tail(10);
         record.mindcraft_tail = mc.tail(40);
-        writeFileSync(path.join(resultsDir, `${taskId}-cold-${agentName}-${run}.json`), `${JSON.stringify(record, null, 2)}\n`);
+        writeFileSync(path.join(resultsDir, `${taskId}-${variant}-${agentName}-${run}.json`), `${JSON.stringify(record, null, 2)}\n`);
         console.log(`    ${tag} ${agentName} run ${run}: ${JSON.stringify({ ...record.metrics, route_results: undefined, commands: undefined })} tokens=${record.tokens.total}`
             + (record.back ? ` back=${record.back.metrics.end}` : ''));
         return record;
@@ -891,7 +925,7 @@ async function runLongOnce(taskId, agentName, run, task, navMap) {
 /** `--tasks long|RV|M1|LC,M1`: fresh seed world, Vanilla and Topo, grouped by agent per server start. */
 async function runLong() {
     const tasks = loadLongTasksLocal(path.join(here, 'long_tasks.json'));
-    const ids = selectLong(TASKS).filter(id => tasks[id]);
+    const ids = selectLong(TASKS).filter(entry => tasks[splitVariant(entry).id]);
     const navMap = loadLongMap();
     const agents = ['Vanilla', 'Topo'].filter(a => AGENTS === 'all' || AGENTS.split(',').map(x => x.trim()).includes(a));
 
@@ -907,20 +941,21 @@ async function runLong() {
         try {
             prepareLongServer();
             if (WATCH) await waitForPlayer(WATCH);
-            for (const id of ids) {
+            for (const entry of ids) {
+                const { id, variant } = splitVariant(entry);
                 for (let run = 1; run <= RUNS; run++) {
                     for (let attempt = 1; attempt <= 2; attempt++) {
                         try {
-                            await runLongOnce(id, agentName, run, tasks[id], navMap);
+                            await runLongOnce(id, agentName, run, tasks[id], navMap, variant);
                             break;
                         } catch (error) {
                             const message = String(error?.message || error);
                             if (attempt === 1 && /timeout waiting|EADDRINUSE|did not spawn|kicked|ECONN|socket hang up/i.test(message)) {
-                                console.warn(`    retrying ${id}-cold ${agentName} run ${run}: ${message}`);
+                                console.warn(`    retrying ${id}-${variant} ${agentName} run ${run}: ${message}`);
                                 await settle(3000);
                                 continue;
                             }
-                            writeErrorRecord(`${id}-cold`, agentName, run, error);
+                            writeErrorRecord(`${id}-${variant}`, agentName, run, error);
                             break;
                         }
                     }

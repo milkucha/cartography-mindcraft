@@ -168,11 +168,31 @@ export function selectLong(taskArg) {
     const known = [...LONG_IDS, 'RV', 'M1'];
     const out = [];
     for (const part of String(taskArg || '').split(',').map(t => t.trim().toUpperCase())) {
-        const ids = part === 'LONG' ? LONG_IDS : known.includes(part) ? [part] : [];
+        // `<L id>-SEEN` runs that task after a look round its area (the seen variant).
+        const seen = /^(.+)-SEEN$/.exec(part);
+        const ids = part === 'LONG' ? LONG_IDS
+            : seen && LONG_IDS.includes(seen[1]) ? [`${seen[1]}-seen`]
+                : known.includes(part) ? [part] : [];
         for (const id of ids) if (!out.includes(id)) out.push(id);
     }
     return out;
 }
+
+/** `MT-seen` -> { id: 'MT', variant: 'seen' }; `MT` -> { id: 'MT', variant: 'cold' }. */
+export function splitVariant(entry) {
+    const m = /^(.+)-seen$/.exec(entry);
+    return m ? { id: m[1], variant: 'seen' } : { id: entry, variant: 'cold' };
+}
+
+/** True when any sample comes within `radius` blocks (horizontal) of `point`. Samples: {x, z}. */
+export function reachedPoint(samples, point, radius = 16) {
+    if (!point) return false;
+    return samples.some(s => Number.isFinite(s.x) && Math.hypot(s.x - point.x, s.z - point.z) <= radius);
+}
+
+/** True when an agent chat line claims arrival. */
+export const claimsArrival = text => /\barrived\b/i.test(String(text || ''))
+    && !/(\bnot|n't|\byet to)\b[^.!?]{0,20}\barrived\b/i.test(String(text || ''));
 
 /** True when every entry of `--tasks` is `long` or a long-route id. */
 export function isLongSelection(taskArg) {
