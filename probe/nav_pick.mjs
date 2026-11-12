@@ -119,17 +119,28 @@ export function landSearch(map, c0, r0, maxCells = Math.floor(MAX_DETOUR_BLOCKS 
     };
 }
 
+/** Walked length of a cell path: 5.66 per diagonal step, `cell` per straight one (rounded). */
+export function pathBlocks(path, cell = 4) {
+    let blocks = 0;
+    for (let i = 1; i < path.length; i++) {
+        const diagonal = path[i][0] !== path[i - 1][0] && path[i][1] !== path[i - 1][1];
+        blocks += diagonal ? DIAGONAL_FACTOR * cell / 4 : cell;
+    }
+    return Math.round(blocks);
+}
+
 function detourFrom(map, search, target) {
     const path = search.pathTo(target[0], target[1]);
     if (!path) return null;
-    const detourBlocks = path.length * map.cell;
+    const detourBlocks = pathBlocks(path, map.cell);
     if (detourBlocks > MAX_DETOUR_BLOCKS) return null;
     return { path, detour_blocks: detourBlocks };
 }
 
 /**
- * Land detour from start to target cell. `detour_blocks` = path cells (both
- * ends included) x cell size. Null when there is none within 1000 blocks.
+ * Land detour from start to target cell. `detour_blocks` = walked length of
+ * the BFS path (diagonal steps count 5.66 blocks, straight ones 4). Null when
+ * there is none within 1000 blocks.
  */
 export function landDetour(map, start, target) {
     return detourFrom(map, landSearch(map, start[0], start[1]), target);
@@ -261,4 +272,71 @@ export function pickTasks(map, spawn) {
         missing,
         tasks,
     };
+}
+
+export const LAKE_MIN_RUN_BLOCKS = 120;
+export const LAKE_MAX_EXTENT_BLOCKS = 400;
+export const BIG_WATER_EXTENT_BLOCKS = 120;
+
+/** 8-connected water bodies: { id, cells (row*cols+col), edge, extent (cells) }. */
+export function waterBodies(map) {
+    const { cols, rows } = map;
+    const seen = new Uint8Array(cols * rows);
+    const bodies = [];
+    for (let r0 = 0; r0 < rows; r0++) {
+        for (let c0 = 0; c0 < cols; c0++) {
+            const i0 = r0 * cols + c0;
+            if (seen[i0] || !isWater(map, c0, r0)) continue;
+            const cells = [], stack = [i0];
+            seen[i0] = 1;
+            let edge = false, cMin = c0, cMax = c0, rMin = r0, rMax = r0;
+            while (stack.length) {
+                const k = stack.pop(), c = k % cols, r = (k - c) / cols;
+                cells.push(k);
+                if (!c || !r || c === cols - 1 || r === rows - 1) edge = true;
+                cMin = Math.min(cMin, c); cMax = Math.max(cMax, c);
+                rMin = Math.min(rMin, r); rMax = Math.max(rMax, r);
+                for (const [dc, dr] of DIRECTIONS) {
+                    const nc = c + dc, nr = r + dr;
+                    if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+                    const n = nr * cols + nc;
+                    if (!seen[n] && isWater(map, nc, nr)) { seen[n] = 1; stack.push(n); }
+                }
+            }
+            bodies.push({ id: bodies.length, cells, edge, extent: Math.max(cMax - cMin, rMax - rMin) + 1 });
+        }
+    }
+    return bodies;
+}
+
+/** Longest straight row or column run of open water in a body, in cells. */
+export function longestRun(map, body) {
+    const set = new Set(body.cells);
+    let best = 0;
+    for (const k of body.cells) {
+        const c = k % map.cols;
+        if (c === 0 || !set.has(k - 1)) {
+            let n = 0;
+            while (c + n < map.cols && set.has(k + n)) n++;
+            best = Math.max(best, n);
+        }
+        if (!set.has(k - map.cols)) {
+            let n = 0;
+            while (set.has(k + n * map.cols)) n++;
+            best = Math.max(best, n);
+        }
+    }
+    return best;
+}
+
+/**
+ * Lakes usable for the remembered-place test: they do not touch the region
+ * edge, hold a straight open-water run of at least 120 blocks and are at most
+ * 400 blocks across.
+ */
+export function selectLakes(map) {
+    return waterBodies(map).filter(b =>
+        !b.edge &&
+        b.extent * map.cell <= LAKE_MAX_EXTENT_BLOCKS &&
+        longestRun(map, b) * map.cell >= LAKE_MIN_RUN_BLOCKS);
 }

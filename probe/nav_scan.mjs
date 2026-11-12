@@ -3,12 +3,20 @@
  * tasks into probe/nav_tasks.json (see nav_pick.mjs).
  *
  *   node probe/nav_scan.mjs [--region 1536] [--force] [--pick-only]
+ *   node probe/nav_scan.mjs --seed <seed> [--spawn x,z] [--dir <server dir>]
+ *        [--port 25565] [--region 2560] --out probe/long_map.json
+ *
+ * With --out the map is written there and no tasks are picked. --seed starts a
+ * server in --dir (default: a folder under the system temp dir) instead of the
+ * probe's natural world. --spawn x,z centres the region on a point other than
+ * the world spawn (a rejoining player spawns where it left).
  *
  * Needs MC_TEST_SERVER_JAR / Java (same as run.mjs). Idempotent: an existing map
  * with the same seed and region is reused without starting a server.
  */
-import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import Vec3 from 'vec3';
@@ -28,9 +36,9 @@ const flag = name => process.argv.includes(`--${name}`);
 const CELL = 4;
 const STEP = 192;
 const HALF = 96;
-const MAX_Y = 160;
 const MIN_Y = -64;
-const TOP_Y = 200;
+const TOP_Y = 319;
+const MAX_Y = 319;
 
 const isAir = block => /^(air|cave_air|void_air)$/.test(block.name);
 const isPlant = block => block.boundingBox !== 'block' && block.name !== 'water';
@@ -64,22 +72,24 @@ async function waitForArea(bot, cx, cz, radius, timeoutMs = 120000) {
     throw new Error(`chunks around ${cx},${cz} did not load`);
 }
 
-async function scan(world, region) {
-    const x0 = Math.floor((world.spawn.x - region / 2) / 16) * 16;
-    const z0 = Math.floor((world.spawn.z - region / 2) / 16) * 16;
+async function scan(world, region, opts = {}) {
+    const port = opts.port ?? 25565;
+    const x0 = Math.floor(((opts.spawn?.x ?? world.spawn.x) - region / 2) / 16) * 16;
+    const z0 = Math.floor(((opts.spawn?.z ?? world.spawn.z) - region / 2) / 16) * 16;
     const cols = region / CELL;
     const rows = cols;
     const water = Array.from({ length: rows }, () => new Array(cols).fill('0'));
     const ground = Array.from({ length: rows }, () => new Array(cols).fill(0));
     const top = Array.from({ length: rows }, () => new Array(cols).fill(0));
 
-    const cfg = world.worlds.natural;
+    const cfg = opts.dir ? { dir: opts.dir, view_distance: 16 } : world.worlds.natural;
+    if (opts.dir) mkdirSync(opts.dir, { recursive: true });
     const server = await startServer(cfg.dir, {
-        seed: world.seed, levelType: cfg.level_type, viewDistance: cfg.view_distance,
+        seed: opts.seed ?? world.seed, levelType: cfg.level_type, viewDistance: cfg.view_distance, port,
     });
     let bot;
     try {
-        bot = await join({});
+        bot = await join({ port });
         server.command('gamemode spectator Probe');
         const n = Math.ceil(region / STEP);
         for (let pi = 0; pi < n; pi++) {
@@ -107,11 +117,29 @@ async function scan(world, region) {
         if (bot) quit(bot);
         await server.stop();
     }
-    return { seed: world.seed, x0, z0, cell: CELL, cols, rows, water: water.map(r => r.join('')), ground, top };
+    return { seed: opts.seed ?? world.seed, x0, z0, cell: CELL, cols, rows, water: water.map(r => r.join('')), ground, top };
 }
 
 async function main() {
     const world = JSON.parse(readFileSync(path.join(here, 'world.json'), 'utf8'));
+    const seed = arg('seed');
+    const outFile = arg('out');
+    if (seed || outFile) {
+        if (!seed) throw new Error('--out needs --seed');
+        const spawnArg = arg('spawn');
+        let spawn;
+        if (spawnArg) {
+            const [x, z] = spawnArg.split(',').map(Number);
+            if (!Number.isFinite(x) || !Number.isFinite(z)) throw new Error('--spawn expects x,z');
+            spawn = { x, z };
+        }
+        const dir = arg('dir', path.join(os.tmpdir(), 'probe-scan', String(seed)));
+        const map = await scan(world, Number(arg('region', '2560')), { seed: String(seed), spawn, dir, port: Number(arg('port', '25565')) });
+        const out = path.resolve(outFile ?? path.join(here, 'long_map.json'));
+        writeFileSync(out, JSON.stringify(map));
+        console.log(`wrote ${out}`);
+        return;
+    }
     const region = Number(arg('region', '1536'));
     let map = null;
     if (existsSync(MAP_FILE)) {

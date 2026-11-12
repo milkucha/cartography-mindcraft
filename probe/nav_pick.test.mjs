@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     lineCells, classify, landDetour, candidates, pickTasks, lookPoints, colX, rowZ, BIG_LAKE_BLOCKS,
+    pathBlocks, selectLakes, longestRun, waterBodies,
 } from './nav_pick.mjs';
 
 /** Flat land map (ground 70, top 72); `lakes` are [c0, c1, r0, r1] water boxes. */
@@ -53,8 +54,9 @@ test('a 20-cell lake with a way round is L with the right detour', () => {
     assert.equal(info.longestBlocks, 80);
     const detour = landDetour(map, [8, 8], [84, 8]);
     assert.ok(detour);
-    // 103 steps round the lake's lower edge: 104 cells x 4 blocks
-    assert.equal(detour.detour_blocks, 416);
+    // 103 steps round the lake's lower edge; diagonal steps count 5.66 blocks, straight ones 4
+    assert.equal(detour.detour_blocks, 523);
+    assert.equal(detour.detour_blocks, pathBlocks(detour.path));
     assert.equal(detour.path.length, 104);
     assert.deepEqual(detour.path[0], [8, 8]);
     assert.deepEqual(detour.path.at(-1), [84, 8]);
@@ -103,7 +105,7 @@ test('candidates are ordered by distance from spawn, then direction, x, z', () =
     const nl1 = picked.tasks.find(t => t.id === 'NL1');
     assert.equal(nl1.start.z, rowZ(map, 48));
     assert.equal(nl1.class, 'L');
-    assert.equal(nl1.detour_blocks % 4, 0);
+    assert.ok(nl1.detour_blocks >= 4 && Number.isInteger(nl1.detour_blocks));
     assert.ok(nl1.look.length >= 1 && nl1.look.length <= 12);
     assert.deepEqual({ x: nl1.look.at(-1).x, z: nl1.look.at(-1).z }, { x: nl1.target.x, z: nl1.target.z });
     assert.equal(nl1.start.y, 73);
@@ -190,4 +192,34 @@ test('look has at most 12 points, evenly spaced, ending at the target', () => {
     assert.equal(look.length, 12);
     assert.deepEqual({ x: look.at(-1).x, z: look.at(-1).z }, { x: colX(map, 99), z: rowZ(map, 3) });
     assert.deepEqual({ x: look[0].x, z: look[0].z }, { x: colX(map, 24), z: rowZ(map, 0) });
+});
+
+test('pathBlocks counts diagonal steps as 5.66 and straight steps as 4', () => {
+    assert.equal(pathBlocks([[0, 0], [1, 0], [2, 0]]), 8);
+    assert.equal(pathBlocks([[0, 0], [1, 1], [2, 2]]), 11);
+    assert.equal(pathBlocks([[0, 0]]), 0);
+});
+
+test('landDetour counts a diagonal-heavy detour at 5.66 per step', () => {
+    const map = makeMap(60, 60, [[20, 20, 0, 40]]);
+    const d = landDetour(map, [10, 10], [30, 10]);
+    const steps = d.path.length - 1;
+    assert.equal(d.detour_blocks, pathBlocks(d.path));
+    assert.ok(d.detour_blocks > steps * 4, 'diagonals make it longer than 4 per step');
+});
+
+test('selectLakes: run of 30 cells, no edge contact, at most 100 cells across', () => {
+    const lakes = box => selectLakes(makeMap(200, 200, [box]));
+    assert.equal(lakes([50, 79, 50, 60]).length, 1, '30-cell run qualifies');
+    assert.equal(lakes([50, 78, 50, 60]).length, 0, '29-cell run is too short');
+    assert.equal(lakes([0, 40, 50, 60]).length, 0, 'touching the west edge');
+    assert.equal(lakes([50, 150, 50, 60]).length, 0, '101 cells across is too big');
+    assert.equal(lakes([50, 149, 50, 60]).length, 1, '100 cells across is allowed');
+});
+
+test('longestRun finds vertical runs and waterBodies flags edge contact', () => {
+    const map = makeMap(100, 100, [[10, 12, 20, 55]]);
+    const [body] = waterBodies(map);
+    assert.equal(longestRun(map, body), 36);
+    assert.equal(body.edge, false);
 });
