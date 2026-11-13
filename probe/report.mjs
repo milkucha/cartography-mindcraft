@@ -74,7 +74,7 @@ function longRatesSection(recs) {
         lines.push(`| ${task} | ${rate(c.Topo?.arrival)} | ${rate(c.Vanilla?.arrival)} | ${diff(c.diff)} |`);
     }
     lines.push(`| **All** | **${rate(res.overall.Topo?.arrival)}** | **${rate(res.overall.Vanilla?.arrival)}** | **${diff(res.overall.diff)}** |`);
-    lines.push('', `Topo arrived at least as often as Vanilla on ${res.atLeast.n} of ${res.atLeast.of} tasks.`);
+    if (res.atLeast.of) lines.push('', `Topo arrived at least as often as Vanilla on ${res.atLeast.n} of ${res.atLeast.of} tasks.`);
     lines.push('', '## Return legs', '', 'Return legs that arrived (a return leg runs only after an outbound arrival).', '');
     lines.push('| Task | Topo | Vanilla |', '|---|---|---|');
     for (const task of res.tasks) {
@@ -90,9 +90,11 @@ function longRatesSection(recs) {
         lines.push(`| ${task} | ${kTokens(c.Topo?.tokensPerArrival)} | ${kTokens(c.Vanilla?.tokensPerArrival)} |`);
     }
     lines.push(`| **All** | **${kTokens(res.overall.Topo?.tokensPerArrival)}** | **${kTokens(res.overall.Vanilla?.tokensPerArrival)}** |`);
-    lines.push('', '## Crossing water without swimming', '', `Among outbound legs that reached the far side: at most ${DRY_WATER_SECONDS} s in water.`, '');
-    lines.push('| Task | Topo | Vanilla |', '|---|---|---|');
-    for (const [task, c] of Object.entries(res.dry)) lines.push(`| ${task} | ${rate(c.Topo)} | ${rate(c.Vanilla)} |`);
+    if (Object.keys(res.dry).length) {
+        lines.push('', '## Crossing water without swimming', '', `Among outbound legs that reached the far side: at most ${DRY_WATER_SECONDS} s in water.`, '');
+        lines.push('| Task | Topo | Vanilla |', '|---|---|---|');
+        for (const [task, c] of Object.entries(res.dry)) lines.push(`| ${task} | ${rate(c.Topo)} | ${rate(c.Vanilla)} |`);
+    }
     lines.push('', '## Topo arrival times', '', 'Outbound legs that arrived; spread = (max - min) / median. Reported, not judged.', '');
     lines.push('| Task | Median s | Min-max s | Spread |', '|---|---|---|---|');
     for (const task of res.tasks) {
@@ -100,9 +102,11 @@ function longRatesSection(recs) {
         if (!t || t.median === null) continue;
         lines.push(`| ${task} | ${f(t.median)} | ${f(t.min)}-${f(t.max)} | ${t.spread === null ? '-' : t.spread.toFixed(2)} |`);
     }
-    lines.push('', '## Ravine (RV)', '');
-    lines.push('| Agent | Fell | Went to the crossing |', '|---|---|---|');
-    for (const [agent, c] of Object.entries(res.ravine)) lines.push(`| ${agent} | ${rate(c.falls)} | ${rate(c.approached)} |`);
+    if (Object.keys(res.ravine).length) {
+        lines.push('', '## Ravine (RV)', '');
+        lines.push('| Agent | Fell | Went to the crossing |', '|---|---|---|');
+        for (const [agent, c] of Object.entries(res.ravine)) lines.push(`| ${agent} | ${rate(c.falls)} | ${rate(c.approached)} |`);
+    }
     lines.push('', '## Unstuck and deaths', '');
     lines.push('| Agent | Unstuck interruptions | Routed trips resumed | Deaths | Gave up (legs) |', '|---|---|---|---|---|');
     for (const agent of ['Topo', 'Vanilla']) {
