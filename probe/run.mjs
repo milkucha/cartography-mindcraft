@@ -19,6 +19,7 @@ import { startServer } from './server.mjs';
 import { join, quit, trackArrival, hdist } from './controller.mjs';
 import { createProxy } from './proxy.mjs';
 import { loadLongTasks } from './long_tasks.mjs';
+import { ensurePristine, restoreWorld, longSchedule } from './world_reset.mjs';
 import { scoreP1, scoreP2, scoreP3, scoreP4 } from './score.mjs';
 import {
     loadNavTasks, selectNav, isNavSelection, evaluateEnd, pathLength, waterSeconds, deathsPattern,
@@ -822,6 +823,7 @@ async function runLongOnce(taskId, agentName, run, task, navMap, variant = 'cold
         const record = {
             build: BUILD, feed: FEED, variant, task: taskId, kind, agent: agentName, run,
             at: new Date().toISOString(),
+            world: 'restored from pristine at server start',
             routing: agentName === 'Topo',
             showcase: SHOWCASE || undefined,
             watch: WATCH || undefined,
@@ -951,16 +953,25 @@ async function runLong() {
     proxy = createProxy({ port: PROXY_PORT });
     await proxy.listen();
     const config = WORLDS.long;
-    for (const agentName of agents) {
-        server = await startServer(config.dir, {
-            seed: config.seed, levelType: config.level_type, viewDistance: config.view_distance,
-            properties: { difficulty: SHOWCASE ? 'easy' : 'peaceful' },
-        });
-        console.log(`server up: long (${config.dir}); agent=${agentName} tasks=${ids.join(',')} runs=${RUNS}`);
+    const serverOptions = {
+        seed: config.seed, levelType: config.level_type, viewDistance: config.view_distance,
+        properties: { difficulty: SHOWCASE ? 'easy' : 'peaceful' },
+    };
+    // a pristine copy of the seed world, restored at every server start (see world_reset.mjs)
+    const pristine = await ensurePristine(config.dir, async () => {
+        const fresh = await startServer(config.dir, serverOptions);
+        await fresh.stop();
+        await settle(2000);
+    });
+    if (pristine.created) console.log(`world reset: pristine world generated${pristine.setAside ? `; the played world kept as ${pristine.setAside}` : ''}`);
+    for (const { agent: agentName, entries } of longSchedule(ids, agents)) {
+        restoreWorld(config.dir);
+        server = await startServer(config.dir, serverOptions);
+        console.log(`server up: long (${config.dir}, world restored); agent=${agentName} tasks=${entries.join(',')} runs=${RUNS}`);
         try {
             prepareLongServer();
             if (WATCH) await waitForPlayer(WATCH);
-            for (const entry of ids) {
+            for (const entry of entries) {
                 const { id, variant } = splitVariant(entry);
                 for (let run = 1; run <= RUNS; run++) {
                     for (let attempt = 1; attempt <= 2; attempt++) {
