@@ -23,7 +23,7 @@ import { scoreP1, scoreP2, scoreP3, scoreP4 } from './score.mjs';
 import {
     loadNavTasks, selectNav, isNavSelection, evaluateEnd, pathLength, waterSeconds, deathsPattern,
     countCommands, routeEnds, countHandbacks, navPrompt,
-    isLongSelection, selectLong, splitVariant, reachedPoint, claimsArrival, longKind, legTimeoutSeconds, evaluateLegEnd, evaluateLakeEnd, legExtras, fell,
+    isLongSelection, selectLong, splitVariant, claimsArrival, longKind, legTimeoutSeconds, evaluateLegEnd, evaluateLakeEnd, legExtras, rvMetrics,
     notRunBack, returnPrompt, statedCoords, findSavedPlace, usedSavedPlace, nearbyHandback, classifyLogLine,
     makeEvent, lineSplitter, normalizeNavTasks, RETURN_DELAY_SECONDS,
 } from './nav_run.mjs';
@@ -909,10 +909,7 @@ async function runLongOnce(taskId, agentName, run, task, navMap, variant = 'cold
                 ...args, prompt: navPrompt(target), deathsBefore: 0,
                 endFn: samples => evaluateLegEnd(samples, target, timeoutS),
             });
-            if (kind === 'RV') {
-                out.metrics.fell = fell(out.metrics.min_y, task.start, task.target);
-                out.metrics.reached_ravine = reachedPoint(out.valid, task.trench_at, 20);
-            }
+            if (kind === 'RV') Object.assign(out.metrics, rvMetrics(out.valid, out.events, task));
             Object.assign(record, legRecord(out));
             if (kind === 'long') {
                 if (out.metrics.arrived) {
@@ -944,7 +941,7 @@ async function runLongOnce(taskId, agentName, run, task, navMap, variant = 'cold
     }
 }
 
-/** `--tasks long|RV|M1|LC,M1`: fresh seed world, Vanilla and Topo, grouped by agent per server start. */
+/** `--tasks scored|long|RV|M1|LC,M1` (scored = long,MT-seen,RV; M1 only when named): fresh seed world, Vanilla and Topo, grouped by agent per server start. */
 async function runLong() {
     const tasks = loadLongTasksLocal(path.join(here, 'long_tasks.json'));
     const ids = selectLong(TASKS).filter(entry => tasks[splitVariant(entry).id]);

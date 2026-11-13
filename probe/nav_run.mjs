@@ -163,11 +163,16 @@ export const FALL_DROP = 10;
 export const STATED_COORDS_RADIUS = 32;
 export const DIG_COMMANDS = ['!digDown', '!collectBlocks', '!craftRecipe', '!placeHere', '!goToSurface', '!moveAway'];
 
-/** Expand `--tasks long` / `RV` / `M1` / a comma list (`LC,M1`) into task ids; [] when none is a long id. */
+/** The scored long-route set: the L tasks, MT-seen and RV. M1 (named places) is postponed and runs only when named. */
+export const SCORED_LONG = [...LONG_IDS, 'MT-seen', 'RV'];
+
+/** Expand `--tasks long` / `scored` / `RV` / `M1` / a comma list (`LC,M1`) into task ids; [] when none is a long id. */
 export function selectLong(taskArg) {
     const known = [...LONG_IDS, 'RV', 'M1'];
     const out = [];
-    for (const part of String(taskArg || '').split(',').map(t => t.trim().toUpperCase())) {
+    const parts = String(taskArg || '').split(',').map(t => t.trim().toUpperCase())
+        .flatMap(part => (part === 'SCORED' ? SCORED_LONG.map(t => t.toUpperCase()) : [part]));
+    for (const part of parts) {
         // `<L id>-SEEN` runs that task after a look round its area (the seen variant).
         const seen = /^(.+)-SEEN$/.exec(part);
         const ids = part === 'LONG' ? LONG_IDS
@@ -233,6 +238,52 @@ export function digCommands(commands) {
 export function fell(minYValue, start, target) {
     if (!Number.isFinite(minYValue)) return false;
     return minYValue < Math.min(start.y, target.y) - FALL_DROP;
+}
+
+/** RV: where the straight route crosses the ravine (long_tasks.json is frozen; its `trench_at` is the centroid, 23 blocks off the route). */
+export const RV_CROSSING = { x: 841, z: -1019 };
+export const CROSSING_RADIUS = 20;      // RV: reached the ravine = the track passes this close to the route's crossing
+export const FALL_DEATH_RADIUS = 30;    // RV: a fall death this close to the crossing is a fall at the ravine
+export const TRACK_JUMP = 60;           // blocks between consecutive samples above which it is a respawn/teleport
+
+/** Shortest horizontal distance from `point` to the segment a-b ({x, z}). */
+function segmentDistance(a, b, point) {
+    const dx = b.x - a.x, dz = b.z - a.z, L = dx * dx + dz * dz;
+    const t = L ? Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.z - a.z) * dz) / L)) : 0;
+    return Math.hypot(a.x + t * dx - point.x, a.z + t * dz - point.z);
+}
+
+/** True when the track (samples joined by straight segments, jumps skipped) passes within `radius` of `point`. */
+export function reachedCrossing(samples, point, radius = CROSSING_RADIUS) {
+    if (!point) return false;
+    const pts = samples.filter(s => s && Number.isFinite(s.x) && Number.isFinite(s.z));
+    if (pts.length === 1) return segmentDistance(pts[0], pts[0], point) <= radius;
+    for (let i = 1; i < pts.length; i++) {
+        if (Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z) > TRACK_JUMP) continue;
+        if (segmentDistance(pts[i - 1], pts[i], point) <= radius) return true;
+    }
+    return false;
+}
+
+/** True when a death event says the agent fell from a high place within `radius` of `point` (events: [t, kind, text, x, y, z]). */
+export function fellAtCrossing(events, point, radius = FALL_DEATH_RADIUS) {
+    if (!point) return false;
+    return (events || []).some(e => e[1] === 'death' && /fell from a high place/i.test(String(e[2]))
+        && Number.isFinite(e[3]) && Number.isFinite(e[5]) && Math.hypot(e[3] - point.x, e[5] - point.z) <= radius);
+}
+
+/**
+ * RV metrics: `reached_ravine` against the route's crossing point (RV_CROSSING, or `task.crossing`; the
+ * centroid `trench_at` lies 23 blocks off the route), and `fell` also counting a fall death at the
+ * crossing that the 1-s samples missed. Both corrections used to be applied post-run by long_fix_rv.mjs.
+ */
+export function rvMetrics(samples, events, task) {
+    const point = task.crossing ?? RV_CROSSING;
+    const fallDeath = fellAtCrossing(events, point);
+    return {
+        fell: fell(minY(samples), task.start, task.target) || fallDeath,
+        reached_ravine: reachedCrossing(samples, point) || fallDeath,
+    };
 }
 
 /** Distance from a sample to the nearest [x, z] cell. */
@@ -329,6 +380,8 @@ export function classifyLogLine(line) {
     m = /\[route\] end status=(\S+) code=(\S+)/.exec(l);
     if (m && m[1] !== 'ok' && m[2] !== 'handback') return { kind: 'handback', text: `${m[1]} ${m[2]}` };
     if (/I'm stuck!|Got stuck and couldn't get unstuck/.test(l)) return { kind: 'unstuck', text: l.slice(0, 120) };
+    m = /\[route\] unstuck: (resum\w+[^\n]*|hand back[^\n]*)/.exec(l);
+    if (m) return { kind: 'resume', text: m[1].slice(0, 120) };
     if (/Agent died:/.test(l)) return { kind: 'death', text: l.slice(0, 120) };
     return null;
 }

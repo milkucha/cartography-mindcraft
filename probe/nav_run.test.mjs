@@ -234,3 +234,50 @@ test('reachedPoint and claimsArrival', async () => {
     assert.equal(claimsArrival('I have not arrived yet'), false);
     assert.equal(claimsArrival('arriving soon'), false);
 });
+
+// ---- RV metrics in the runner (were post-run corrections in long_fix_rv.mjs) ----
+import { reachedCrossing, fellAtCrossing, rvMetrics } from './nav_run.mjs';
+
+const RV_TASK = { start: { x: 841, y: 84, z: -1118 }, target: { x: 841, y: 84, z: -919 }, trench_at: { x: 865, z: -1015 } };
+const CROSS = { x: 841, z: -1019 };
+const P = (x, z, y = 84) => ({ x, y, z });
+
+test('reachedCrossing: the track between samples passes near the crossing', () => {
+    // samples 5 s apart straddle the crossing: no single sample is within 20, the segment is
+    assert.equal(reachedCrossing([P(841, -1050), P(841, -990)], CROSS), true);
+    assert.equal(reachedCrossing([P(900, -1050), P(900, -990)], CROSS), false);
+    // a respawn jump across the map is not a walked segment
+    assert.equal(reachedCrossing([P(841, -1200), P(841, -800)], CROSS), false);
+});
+
+test('rvMetrics uses the route crossing, not the centroid 23 blocks off the route', () => {
+    const walkedRound = [P(800, -1118), P(800, -1019), P(830, -1019)];   // 11 blocks from the crossing, 35 from the centroid
+    assert.equal(rvMetrics(walkedRound, [], RV_TASK).reached_ravine, true);
+    assert.equal(reachedCrossing(walkedRound, RV_TASK.trench_at), false);   // what the centroid said
+});
+
+test('a fall death at the crossing counts as a fall even when the samples missed the low point', () => {
+    const events = [[55.8, 'death', 'Agent died:  Vanilla fell from a high place', 841, 71, -1021]];
+    const samples = [P(841, -1118), P(841, -1060), P(841, -1118)];
+    assert.equal(fellAtCrossing(events, CROSS), true);
+    assert.deepEqual(rvMetrics(samples, events, RV_TASK), { fell: true, reached_ravine: true });
+    assert.equal(fellAtCrossing([[1, 'death', 'Agent died: Bot drowned', 841, 60, -1019]], CROSS), false);
+    assert.equal(fellAtCrossing([[1, 'death', 'Agent died: Bot fell from a high place', 500, 60, -500]], CROSS), false);
+    // the drop rule still applies
+    assert.equal(rvMetrics([P(841, -1050), P(841, -1019, 60)], [], RV_TASK).fell, true);
+});
+
+test('classifyLogLine: unstuck resume lines are recorded', () => {
+    assert.deepEqual(classifyLogLine('[route] unstuck: resuming the trip to (498,-788)'), { kind: 'resume', text: 'resuming the trip to (498,-788)' });
+    assert.equal(classifyLogLine('[route] unstuck: resume 1/2 registered at (5,6)').kind, 'resume');
+    assert.equal(classifyLogLine('[route] unstuck: hand back (resume cap)').text, 'hand back (resume cap)');
+});
+
+test('scored selects long, MT-seen and RV; M1 only when named', async () => {
+    const { selectLong, isLongSelection } = await import('./nav_run.mjs');
+    assert.deepEqual(selectLong('scored'), ['LC', 'LW1', 'LW2', 'MT', 'MT-seen', 'RV']);
+    assert.deepEqual(selectLong('long,MT-seen,RV'), selectLong('scored'));
+    assert.ok(!selectLong('scored').includes('M1'));
+    assert.deepEqual(selectLong('scored,M1').at(-1), 'M1');
+    assert.equal(isLongSelection('scored'), true);
+});

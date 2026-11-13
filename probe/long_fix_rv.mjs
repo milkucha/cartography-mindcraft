@@ -1,4 +1,4 @@
-// Post-run correction for RV records (deviation, see LONG_ROUTE_REPORT.md). Usage: node probe/long_fix_rv.mjs <results dir>.
+// Post-run correction for RV records run before the runner computed these itself (run.mjs, nav_run.rvMetrics, 2026-11-13); kept for old records. Usage: node probe/long_fix_rv.mjs <results dir>.
 // Post-run correction: reached_ravine was measured against the
 // ravine's centroid (865,-1015); the RV route crosses it at (841,-1019). Recompute from the track
 // (segments between 5-s samples) within 20 blocks of the crossing point.

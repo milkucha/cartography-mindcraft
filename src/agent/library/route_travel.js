@@ -672,18 +672,17 @@ export function resumeAfterUnstuck(agent, target, { closeness = 2, label = null,
     const pos = agent.bot?.entity?.position;
     if (!pos || !Number.isFinite(target?.x) || !Number.isFinite(target?.z)) return false;
     const ctx = resume ?? { count: 0, spots: [], overrides: {} };
-    const debug = cfg(agent, 'topography_debug', false);
     const why = ctx.count >= MAX_UNSTUCK_RESUMES ? 'resume cap'
         : ctx.spots.some(s => hdist(s.x, s.z, pos.x, pos.z) < UNSTUCK_REPEAT_RADIUS) ? 'stuck again at the same spot' : null;
     if (why) {
-        if (debug) console.log(`[route] unstuck: hand back (${why})`);
+        console.log(`[route] unstuck: hand back (${why})`);
         return false;
     }
     const next = { count: ctx.count + 1, spots: [...ctx.spots, { x: pos.x, z: pos.z }], overrides: ctx.overrides ?? {} };
     const actionLabel = actions.currentActionLabel || 'action:goToCoordinates';
     const seq = actions.actionCount ?? 0;   // includes the unstuck action now starting
     const tell = (text) => setTimeout(() => agent.handleMessage?.('system', text), 0);
-    if (debug) console.log(`[route] unstuck: resume ${next.count}/${MAX_UNSTUCK_RESUMES} registered at (${round(pos.x)},${round(pos.z)})`);
+    console.log(`[route] unstuck: resume ${next.count}/${MAX_UNSTUCK_RESUMES} registered at (${round(pos.x)},${round(pos.z)})`);
     actions.resume_name = actionLabel;
     actions.resume_func = async () => {
         actions.cancelResume?.();   // one shot: a later idle never re-runs it
@@ -692,7 +691,7 @@ export function resumeAfterUnstuck(agent, target, { closeness = 2, label = null,
             tell(`(AUTO MESSAGE)Your previous action '${actionLabel}' was interrupted by unstuck.\nRespond accordingly.`);
             return;
         }
-        if (debug) console.log(`[route] unstuck: resuming the trip to (${round(target.x)},${round(target.z)})`);
+        console.log(`[route] unstuck: resuming the trip to (${round(target.x)},${round(target.z)})`);
         const result = await routeOrNull(agent, target, { closeness, label, resume: next, deps: next.overrides });
         if (result?.status === 'cancelled') return;   // interrupted again: resumed again, or Mindcraft re-prompts
         let text = result?.text;
