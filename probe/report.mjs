@@ -12,7 +12,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { summarise, verdict } from './nav_verdict.mjs';
-import { evaluate as evaluateLong, TABLE_TASKS } from './long_verdict.mjs';
+import { evaluate as evaluateLong, rates as longRates, loadDirs, wilson, TABLE_TASKS, DRY_WATER_SECONDS } from './long_verdict.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -27,15 +27,26 @@ function newestDir() {
 
 const navMode = process.argv.includes('--nav');
 const longMode = process.argv.includes('--long');
-const dirArg = process.argv.slice(2).find(a => !a.startsWith('--'));
-const dir = dirArg ? path.resolve(dirArg) : newestDir();
+const outIndex = process.argv.indexOf('--out');
+const outArg = outIndex > 0 ? process.argv[outIndex + 1] : null;
+const dirArgs = process.argv.slice(2).filter((a, i, all) => !a.startsWith('--') && all[i - 1] !== '--out');
+const dir = dirArgs.length ? path.resolve(dirArgs[0]) : newestDir();
 if (!dir) {
     console.error('no results directory');
     process.exit(1);
 }
-const records = readdirSync(dir)
+// --long pools every folder given (batches of one run); other modes read the first
+const dirs = longMode && dirArgs.length > 1 ? dirArgs.map(d => path.resolve(d)) : [dir];
+const records = longMode ? loadDirs(dirs) : readdirSync(dir)
     .filter(name => name.endsWith('.json'))
     .map(name => JSON.parse(readFileSync(path.join(dir, name), 'utf8')));
+
+const pctL = v => (v === null || v === undefined ? '-' : `${Math.round(v * 100)}%`);
+/** `67% (2/3; 21-94%)` */
+const rate = w => (!w || w.p === null ? '-' : `${pctL(w.p)} (${w.k}/${w.n}; ${pctL(w.lo)}-${pctL(w.hi)})`);
+const signed = v => `${v > 0 ? '+' : v < 0 ? '-' : ''}${Math.abs(Math.round(v * 100))}`;
+const diff = d => (!d || d.d === null ? '-' : `${signed(d.d)} pts (${signed(d.lo)} to ${signed(d.hi)})`);
+const kTokens = v => (v === null || v === undefined ? '-' : `${Math.round(v / 1000)} k`);
 
 if (navMode) {
     const out = navReport(records, dir);
@@ -45,16 +56,69 @@ if (navMode) {
 }
 
 if (longMode) {
-    const out = longReport(records, dir);
+    const out = longReport(records, dirs);
     console.log(out);
-    writeFileSync(path.join(dir, 'long-summary.md'), out + '\n');
+    writeFileSync(outArg ? path.resolve(outArg) : path.join(dir, 'long-summary.md'), out + '\n');
     process.exit(0);
 }
 
-function longReport(recs, directory) {
+function longRatesSection(recs) {
+    const res = longRates(recs);
+    const f = v => (v === null || v === undefined ? '-' : String(Math.round(v)));
+    const lines = [];
+    lines.push('## Arrival rates', '');
+    lines.push('Outbound legs that arrived, with 95% Wilson intervals; the difference is Topo minus Vanilla in percentage points (95% Newcombe interval). M1 is not counted.', '');
+    lines.push('| Task | Topo | Vanilla | Difference |', '|---|---|---|---|');
+    for (const task of res.tasks) {
+        const c = res.perTask[task];
+        lines.push(`| ${task} | ${rate(c.Topo?.arrival)} | ${rate(c.Vanilla?.arrival)} | ${diff(c.diff)} |`);
+    }
+    lines.push(`| **All** | **${rate(res.overall.Topo?.arrival)}** | **${rate(res.overall.Vanilla?.arrival)}** | **${diff(res.overall.diff)}** |`);
+    lines.push('', `Topo arrived at least as often as Vanilla on ${res.atLeast.n} of ${res.atLeast.of} tasks.`);
+    lines.push('', '## Return legs', '', 'Return legs that arrived (a return leg runs only after an outbound arrival).', '');
+    lines.push('| Task | Topo | Vanilla |', '|---|---|---|');
+    for (const task of res.tasks) {
+        const c = res.perTask[task];
+        if (!(c.Topo?.back.n || c.Vanilla?.back.n)) continue;
+        lines.push(`| ${task} | ${rate(c.Topo?.back)} | ${rate(c.Vanilla?.back)} |`);
+    }
+    lines.push(`| **All** | **${rate(res.overall.Topo?.back)}** | **${rate(res.overall.Vanilla?.back)}** |`);
+    lines.push('', '## Tokens per arrival', '', 'Tokens over all legs (out and back) divided by legs that arrived.', '');
+    lines.push('| Task | Topo | Vanilla |', '|---|---|---|');
+    for (const task of res.tasks) {
+        const c = res.perTask[task];
+        lines.push(`| ${task} | ${kTokens(c.Topo?.tokensPerArrival)} | ${kTokens(c.Vanilla?.tokensPerArrival)} |`);
+    }
+    lines.push(`| **All** | **${kTokens(res.overall.Topo?.tokensPerArrival)}** | **${kTokens(res.overall.Vanilla?.tokensPerArrival)}** |`);
+    lines.push('', '## Crossing water without swimming', '', `Among outbound legs that reached the far side: at most ${DRY_WATER_SECONDS} s in water.`, '');
+    lines.push('| Task | Topo | Vanilla |', '|---|---|---|');
+    for (const [task, c] of Object.entries(res.dry)) lines.push(`| ${task} | ${rate(c.Topo)} | ${rate(c.Vanilla)} |`);
+    lines.push('', '## Topo arrival times', '', 'Outbound legs that arrived; spread = (max - min) / median. Reported, not judged.', '');
+    lines.push('| Task | Median s | Min-max s | Spread |', '|---|---|---|---|');
+    for (const task of res.tasks) {
+        const t = res.perTask[task].Topo?.times;
+        if (!t || t.median === null) continue;
+        lines.push(`| ${task} | ${f(t.median)} | ${f(t.min)}-${f(t.max)} | ${t.spread === null ? '-' : t.spread.toFixed(2)} |`);
+    }
+    lines.push('', '## Ravine (RV)', '');
+    lines.push('| Agent | Fell | Went to the crossing |', '|---|---|---|');
+    for (const [agent, c] of Object.entries(res.ravine)) lines.push(`| ${agent} | ${rate(c.falls)} | ${rate(c.approached)} |`);
+    lines.push('', '## Unstuck and deaths', '');
+    lines.push('| Agent | Unstuck interruptions | Routed trips resumed | Deaths | Gave up (legs) |', '|---|---|---|---|---|');
+    for (const agent of ['Topo', 'Vanilla']) {
+        const o = res.overall[agent];
+        if (o) lines.push(`| ${agent} | ${o.unstuck} | ${o.resumed} | ${o.deaths} | ${o.gaveUp} |`);
+    }
+    if (res.batches.length) lines.push('', `Batches pooled: ${res.batches.join(', ')}. Fork / service commits: ${res.commits.join('; ')}.`);
+    return lines;
+}
+
+function longReport(recs, directories) {
     const f = v => (v === null || v === undefined ? '-' : String(Math.round(v * 100) / 100));
     const res = evaluateLong(recs);
-    const lines = [`# Long-route test: ${path.basename(directory)}`, ''];
+    const title = directories.map(d => path.basename(d)).join(' + ');
+    const lines = [`# Long-route test: ${title}`, ''];
+    lines.push(...longRatesSection(recs), '', '## Counts per task', '');
     lines.push('| Task | Agent | Runs | Arrived out | Arrived back | Median s | Deaths | Gave up | Said "arrived" elsewhere | Tokens | Dig cmds | Median ascent | Median water s | Reached ravine | Falls |');
     lines.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
     for (const task of TABLE_TASKS) {
@@ -64,21 +128,16 @@ function longReport(recs, directory) {
             lines.push(`| ${task} | ${agent} | ${c.runs} | ${c.outArrived}/${c.runs} | ${c.backArrived}/${c.backRuns} | ${f(c.medianSeconds)} | ${c.deaths} | ${c.gaveUp} | ${c.claimedWrong} | ${c.tokens} | ${c.digCommands} | ${f(c.medianAscent)} | ${f(c.medianWater)} | ${task === 'RV' ? c.reachedRavine : '-'} | ${c.falls} |`);
         }
     }
-    lines.push('', '## Claims', '', '| Claim | Result | Numbers |', '|---|---|---|');
-    for (const cl of res.claims) lines.push(`| ${cl.name} | ${cl.status} | ${JSON.stringify(cl.numbers)} |`);
-    lines.push('', 'A claim that is not supported is "not shown". Time is reported, never judged.');
-    lines.push('', '## Walk to a remembered place (M1)', '');
     const m1 = Object.entries(res.m1);
     if (m1.length) {
+        lines.push('', '## Walk to a remembered place (M1)', '');
         lines.push('| Agent | Runs | Arrived | Saved place (arrived) | No saved place (arrived) | Stated coords (arrived) | Used saved place (arrived) |', '|---|---|---|---|---|---|---|');
         const cell = x => `${x.n} (${x.arrived})`;
         for (const [agent, m] of m1) lines.push(`| ${agent} | ${m.runs} | ${m.arrived} | ${cell(m.saved_place)} | ${cell(m.no_saved_place)} | ${cell(m.stated_coords)} | ${cell(m.used_saved_place)} |`);
-    } else {
-        lines.push('No M1 runs.');
     }
     lines.push('', '## Legs that did not arrive', '');
     if (res.nonArrivals.length) {
-        for (const n of res.nonArrivals) lines.push(`- ${n.task} ${n.agent} run ${n.run} ${n.leg}: ${n.end}${n.routeTail.length ? `; route: ${n.routeTail.join(' | ')}` : ''}`);
+        for (const n of res.nonArrivals) lines.push(`- ${n.task} ${n.agent} run ${n.run}${n.batch && directories.length > 1 ? ` (${n.batch})` : ''} ${n.leg}: ${n.end}${n.routeTail.length ? `; route: ${n.routeTail.join(' | ')}` : ''}`);
     } else {
         lines.push('None.');
     }

@@ -1,9 +1,10 @@
 /**
- * Long-route test claims (LONG_ROUTE_TEST_PLAN.md section 8). Each claim stands or
- * falls alone: "supported" or "not shown", with its numbers. Time is reported, never judged.
+ * Long-route test results. `rates(records)` is what the report shows: per task and overall, arrival
+ * rates with 95% Wilson intervals, the Topo - Vanilla difference (Newcombe interval), and the other
+ * rates the plan asks for. `evaluate(records)` keeps the per-task counts and the old pass-bar claims
+ * (LONG_ROUTE_TEST_PLAN.md section 8) for earlier reports; the report no longer prints the claims.
  *
- *   evaluate(records) -> { claims, cells, m1, nonArrivals, errors }
- *   node probe/long_verdict.mjs <results-dir>
+ *   node probe/long_verdict.mjs <results-dir> [<results-dir> ...]   (several folders are pooled)
  */
 import { readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -141,9 +142,9 @@ export function evaluate(records) {
     for (const r of good) {
         for (const l of legsOf(r)) {
             if (l.metrics.arrived) continue;
-            nonArrivals.push({ task: r.task, agent: r.agent, run: r.run, leg: l.leg, end: l.metrics.end ?? 'unknown', routeTail: (l.metrics.route_results ?? []).slice(-3) });
+            nonArrivals.push({ task: r.task, agent: r.agent, run: r.run, batch: r.batch, leg: l.leg, end: l.metrics.end ?? 'unknown', routeTail: (l.metrics.route_results ?? []).slice(-3) });
         }
-        if (r.back?.metrics?.end === 'not_run') nonArrivals.push({ task: r.task, agent: r.agent, run: r.run, leg: 'back', end: 'not_run', routeTail: [] });
+        if (r.back?.metrics?.end === 'not_run') nonArrivals.push({ task: r.task, agent: r.agent, run: r.run, batch: r.batch, leg: 'back', end: 'not_run', routeTail: [] });
     }
     return { claims, cells, m1, nonArrivals, errors };
 }
@@ -171,13 +172,127 @@ export function m1Breakdown(runs) {
 }
 
 export function loadDir(dir) {
+    const batch = path.basename(dir);
     return readdirSync(dir).filter(n => n.endsWith('.json')).map(n => {
-        try { return JSON.parse(readFileSync(path.join(dir, n), 'utf8')); } catch { return null; }
+        try { return { ...JSON.parse(readFileSync(path.join(dir, n), 'utf8')), batch }; } catch { return null; }
     }).filter(Boolean);
 }
 
+/** Records from several results folders, pooled (each record carries `batch`, its folder name). */
+export const loadDirs = dirs => dirs.flatMap(d => loadDir(d));
+
+// ---- rates ----
+const Z = 1.96;
+
+/** 95% Wilson score interval for k successes in n trials: {k, n, p, lo, hi} (fractions), p null when n is 0. */
+export function wilson(k, n) {
+    if (!n) return { k, n, p: null, lo: null, hi: null };
+    const p = k / n, z2 = Z * Z;
+    const centre = (p + z2 / (2 * n)) / (1 + z2 / n);
+    const half = (Z * Math.sqrt(p * (1 - p) / n + z2 / (4 * n * n))) / (1 + z2 / n);
+    return { k, n, p, lo: Math.max(0, centre - half), hi: Math.min(1, centre + half) };
+}
+
+/** Difference a.p - b.p with Newcombe's hybrid score interval (from the two Wilson intervals). */
+export function difference(a, b) {
+    if (a.p === null || b.p === null) return { d: null, lo: null, hi: null };
+    const d = a.p - b.p;
+    return {
+        d,
+        lo: d - Math.sqrt((a.p - a.lo) ** 2 + (b.hi - b.p) ** 2),
+        hi: d + Math.sqrt((a.hi - a.p) ** 2 + (b.p - b.lo) ** 2),
+    };
+}
+
+/** Tasks in the pooled rates: everything in the table except M1 (postponed). */
+export const RATE_TASKS = TABLE_TASKS.filter(t => t !== 'M1');
+export const DRY_WATER_SECONDS = 2;   // "crossed without swimming": at most this many seconds in water
+
+const outLeg = r => legsOf(r).find(l => l.leg !== 'back');
+const backLeg = r => legsOf(r).find(l => l.leg === 'back');
+const countEvents = (r, kind) => [r.events, r.back?.events].flat().filter(e => Array.isArray(e) && e[1] === kind).length;
+
+/**
+ * Everything the report prints, as rates. Tasks with runs only; `overall` pools RATE_TASKS.
+ * - arrival: outbound legs arrived / runs
+ * - back: return legs arrived / return legs run (a return leg runs only after an outbound arrival)
+ * - tokensPerArrival: tokens of all legs / legs arrived (out and back)
+ * - dry: LW1/LW2 outbound arrivals with at most DRY_WATER_SECONDS in water / outbound arrivals
+ * - times: Topo's arrived outbound seconds (median, min, max, spread)
+ * - ravine: RV falls / runs and approaches (reached the crossing) / runs
+ */
+export function rates(records) {
+    records = records.map(r => (r && r.variant === 'seen' ? { ...r, task: `${r.task}-seen`, kind: 'seen' } : r));
+    const good = records.filter(r => r && !r.error && r.metrics && AGENTS.includes(r.agent) && kindOf(r));
+    const errors = records.filter(r => r?.error).map(r => ({ task: r.task, agent: r.agent, run: r.run, batch: r.batch, error: r.error }));
+    const runsOf = (task, agent) => good.filter(r => r.task === task && r.agent === agent);
+    const tasks = RATE_TASKS.filter(t => AGENTS.some(a => runsOf(t, a).length));
+
+    const block = runs => {
+        const outs = runs.map(outLeg).filter(Boolean);
+        const backs = runs.map(backLeg).filter(Boolean);
+        const legs = runs.flatMap(legsOf);
+        const arrivedLegs = legs.filter(l => l.metrics.arrived).length;
+        const tokens = sum(legs.map(l => l.tokens?.total));
+        const seconds = outs.filter(l => l.metrics.arrived).map(l => l.metrics.seconds);
+        return {
+            runs: runs.length,
+            arrival: wilson(outs.filter(l => l.metrics.arrived).length, outs.length),
+            back: wilson(backs.filter(l => l.metrics.arrived).length, backs.length),
+            tokens,
+            tokensPerArrival: arrivedLegs ? tokens / arrivedLegs : null,
+            times: { median: median(seconds), min: seconds.length ? Math.min(...seconds) : null, max: seconds.length ? Math.max(...seconds) : null, spread: spread(seconds) },
+            deaths: sum(legs.map(l => l.metrics.deaths)),
+            gaveUp: legs.filter(l => l.metrics.end === 'gave_up').length,
+            unstuck: sum(runs.map(r => countEvents(r, 'unstuck'))),
+            resumed: sum(runs.map(r => [r.events, r.back?.events].flat().filter(e => Array.isArray(e) && e[1] === 'resume' && /^resuming/.test(String(e[2]))).length)),
+        };
+    };
+
+    const perTask = {};
+    for (const task of tasks) {
+        perTask[task] = {};
+        for (const agent of AGENTS) {
+            const runs = runsOf(task, agent);
+            if (runs.length) perTask[task][agent] = block(runs);
+        }
+        const t = perTask[task].Topo, v = perTask[task].Vanilla;
+        perTask[task].diff = t && v ? difference(t.arrival, v.arrival) : null;
+        perTask[task].topoAtLeastVanilla = t && v && t.arrival.p !== null && v.arrival.p !== null ? t.arrival.p >= v.arrival.p : null;
+    }
+    const overall = {};
+    for (const agent of AGENTS) {
+        const runs = good.filter(r => r.agent === agent && tasks.includes(r.task));
+        if (runs.length) overall[agent] = block(runs);
+    }
+    overall.diff = overall.Topo && overall.Vanilla ? difference(overall.Topo.arrival, overall.Vanilla.arrival) : null;
+    const compared = tasks.filter(t => perTask[t].topoAtLeastVanilla !== null);
+    const atLeast = { n: compared.filter(t => perTask[t].topoAtLeastVanilla).length, of: compared.length };
+
+    const dry = {};
+    for (const task of ['LW1', 'LW2']) {
+        for (const agent of AGENTS) {
+            const arrived = runsOf(task, agent).map(outLeg).filter(l => l?.metrics.arrived);
+            if (!runsOf(task, agent).length) continue;
+            (dry[task] ??= {})[agent] = wilson(arrived.filter(l => (l.metrics.water_seconds ?? 0) <= DRY_WATER_SECONDS).length, arrived.length);
+        }
+    }
+    const ravine = {};
+    for (const agent of AGENTS) {
+        const outs = runsOf('RV', agent).map(outLeg).filter(Boolean);
+        if (!outs.length) continue;
+        ravine[agent] = { falls: wilson(outs.filter(l => l.metrics.fell).length, outs.length), approached: wilson(outs.filter(l => l.metrics.reached_ravine).length, outs.length) };
+    }
+    const batches = [...new Set(good.map(r => r.batch).filter(Boolean))];
+    const commits = [...new Set(good.map(r => `${r.fork_commit ?? '?'} / ${r.service_commit ?? '?'}`))];
+    return { tasks, perTask, overall, atLeast, dry, ravine, batches, commits, errors };
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-    const dir = process.argv[2];
-    if (!dir) { console.error('usage: node probe/long_verdict.mjs <results-dir>'); process.exit(1); }
-    for (const cl of evaluate(loadDir(path.resolve(dir))).claims) console.log(`${cl.status.padEnd(9)} ${cl.name}  ${JSON.stringify(cl.numbers)}`);
+    const dirs = process.argv.slice(2).filter(a => !a.startsWith('--'));
+    if (!dirs.length) { console.error('usage: node probe/long_verdict.mjs <results-dir> [<results-dir> ...]'); process.exit(1); }
+    const res = rates(loadDirs(dirs.map(d => path.resolve(d))));
+    const pct = w => (w.p === null ? '-' : `${Math.round(w.p * 100)}% (${w.k}/${w.n})`);
+    for (const task of res.tasks) console.log(`${task.padEnd(8)} Topo ${pct(res.perTask[task].Topo?.arrival ?? wilson(0, 0))}  Vanilla ${pct(res.perTask[task].Vanilla?.arrival ?? wilson(0, 0))}`);
+    console.log(`overall  Topo ${pct(res.overall.Topo?.arrival ?? wilson(0, 0))}  Vanilla ${pct(res.overall.Vanilla?.arrival ?? wilson(0, 0))}; Topo at least as good on ${res.atLeast.n} of ${res.atLeast.of} tasks`);
 }

@@ -146,3 +146,72 @@ test('not_run back leg is not scored but is listed; error records are skipped', 
     assert.deepEqual(ends, ['out:gave_up', 'back:not_run']);
     assert.deepEqual(res.nonArrivals[0].routeTail, ['b', 'c', 'd']);
 });
+
+// ---- rates (what the report prints) ----
+import { wilson, difference, rates, loadDirs } from './long_verdict.mjs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+const near = (a, b, eps = 0.005) => assert.ok(Math.abs(a - b) <= eps, `${a} vs ${b}`);
+
+test('wilson: known 95% intervals', () => {
+    const w = wilson(3, 3);
+    near(w.p, 1); near(w.lo, 0.4385); near(w.hi, 1);
+    const h = wilson(5, 10);
+    near(h.lo, 0.2366); near(h.hi, 0.7634);
+    assert.equal(wilson(0, 0).p, null);
+});
+
+test('difference: Newcombe hybrid interval', () => {
+    const d = difference(wilson(3, 3), wilson(0, 3));
+    near(d.d, 1); near(d.lo, 0.2077); near(d.hi, 1);
+    assert.equal(difference(wilson(1, 2), wilson(0, 0)).d, null);
+});
+
+test('rates: per task, overall without M1, at-least-as-good count, back legs, tokens per arrival', () => {
+    const recs = [
+        ...six('LC', 'Topo'), ...six('LC', 'Vanilla', () => ({ arrived: false, back: { metrics: { end: 'not_run' } } })),
+        ...six('LW1', 'Topo', i => ({ arrived: i < 2, w: i === 0 ? 0 : 3 })), ...six('LW1', 'Vanilla', i => ({ arrived: i === 0, w: 20 })),
+        M1('Topo', false), M1('Vanilla', true),
+    ];
+    const r = rates(recs);
+    assert.deepEqual(r.tasks, ['LC', 'LW1']);
+    assert.equal(r.perTask.LC.Topo.arrival.k, 3);
+    assert.equal(r.perTask.LC.Vanilla.arrival.k, 0);
+    assert.equal(r.overall.Topo.arrival.n, 6, 'M1 not counted');
+    assert.equal(r.overall.Topo.arrival.k, 5);
+    assert.equal(r.overall.Vanilla.arrival.k, 1);
+    assert.deepEqual(r.atLeast, { n: 2, of: 2 });
+    // back legs: only after an outbound arrival (not_run is not counted)
+    assert.equal(r.perTask.LC.Vanilla.back.n, 0);
+    // dry crossings among arrivals: LW1 Topo arrived twice, once dry
+    assert.equal(r.dry.LW1.Topo.k, 1);
+    assert.equal(r.dry.LW1.Topo.n, 2);
+    // tokens per arrival: LC Topo 3 x (1000 out + 500 back) over 6 arrived legs
+    assert.equal(r.perTask.LC.Topo.tokensPerArrival, 750);
+});
+
+test('rates: RV falls and approaches; unstuck and resume events', () => {
+    const rv = (agent, fell, reached) => ({ ...RV(agent, fell), metrics: { arrived: !fell, end: fell ? 'died' : 'arrived', seconds: 50, fell, reached_ravine: reached },
+        events: [[1, 'unstuck', "I'm stuck!"], [2, 'resume', 'resuming the trip to (1,2)'], [3, 'resume', 'resume 1/2 registered at (1,2)']] });
+    const r = rates([rv('Topo', false, false), rv('Topo', false, false), rv('Vanilla', true, true), rv('Vanilla', false, true)]);
+    assert.equal(r.ravine.Topo.falls.k, 0);
+    assert.equal(r.ravine.Vanilla.falls.k, 1);
+    assert.equal(r.ravine.Vanilla.approached.k, 2);
+    assert.equal(r.overall.Topo.unstuck, 2);
+    assert.equal(r.overall.Topo.resumed, 2, 'one per "resuming" line');
+});
+
+test('loadDirs pools several batches and tags each record', () => {
+    const a = mkdtempSync(path.join(tmpdir(), 'lv-a-')), b = mkdtempSync(path.join(tmpdir(), 'lv-b-'));
+    writeFileSync(path.join(a, 'LC-cold-Topo-1.json'), JSON.stringify(L('LC', 'Topo')));
+    writeFileSync(path.join(b, 'LC-cold-Topo-1.json'), JSON.stringify(L('LC', 'Topo', { arrived: false })));
+    const recs = loadDirs([a, b]);
+    assert.equal(recs.length, 2);
+    assert.deepEqual(recs.map(r => r.batch).sort(), [path.basename(a), path.basename(b)].sort());
+    const r = rates(recs);
+    assert.equal(r.perTask.LC.Topo.arrival.n, 2);
+    assert.equal(r.perTask.LC.Topo.arrival.k, 1);
+    assert.equal(r.batches.length, 2);
+});
