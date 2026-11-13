@@ -847,8 +847,26 @@ async function runLongOnce(taskId, agentName, run, task, navMap, variant = 'cold
             };
             try {
                 placeWatcher(agentName);
-                controller.chat(task.prompt_show);
-                await idle(15000);
+                // Let the model finish looking at the lake before it is moved: at least 15 s, then
+                // until 12 s pass with no model activity (requests, commands, replies), at most 90 s.
+                let lastActivity = Date.now();
+                const stopActivity = mc.onLine((line) => {
+                    if (/Awaiting .*response|Received\.|parsed command|Agent executed|full response/.test(line)) lastActivity = Date.now();
+                });
+                const showStart = Date.now();
+                let proxySeen = proxy.records.length;
+                try {
+                    controller.chat(task.prompt_show);
+                    await idle(15000);
+                    while (Date.now() - showStart < 90000) {
+                        if (proxy.records.length !== proxySeen) { proxySeen = proxy.records.length; lastActivity = Date.now(); }
+                        if (Date.now() - lastActivity >= 12000) break;
+                        await idle(1000);
+                    }
+                } finally {
+                    stopActivity();
+                }
+                record.show_wait_s = Math.round((Date.now() - showStart) / 1000);
                 server.command(`tp ${agentName} ${task.far_point.x} ${task.far_point.y} ${task.far_point.z}`);
                 placeWatcher(agentName);
                 await idle(8000);
