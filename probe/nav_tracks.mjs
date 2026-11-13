@@ -190,11 +190,21 @@ export function lakeSvg(map, crop, scale, task) {
 }
 
 /** Crop for one group: all drawn points. */
+/** Distance from (x,z) to the segment a-b (a, b: {x, z}). */
+function segDistance(x, z, a, b) {
+    const dx = b.x - a.x, dz = b.z - a.z, L = dx * dx + dz * dz;
+    const t = L ? Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / L)) : 0;
+    return Math.hypot(a.x + t * dx - x, a.z + t * dz - z);
+}
+
 export function groupGeometry(map, task, list) {
     const pts = [];
+    // Crop to the task area: track points far off the route (a respawn at world spawn) are left out.
+    const a = task && (task.start || task.far_point), b = task && (task.target || task.shore);
+    const keep = (x, z) => !a || !b || segDistance(x, z, a, b) <= Math.max(300, Math.hypot(b.x - a.x, b.z - a.z) / 2);
     for (const r of list) {
-        for (const s of r.samples) pts.push({ x: s[1], z: s[3] });
-        if (r.back && Array.isArray(r.back.samples)) for (const s of r.back.samples) pts.push({ x: s[1], z: s[3] });
+        for (const s of r.samples) if (keep(s[1], s[3])) pts.push({ x: s[1], z: s[3] });
+        if (r.back && Array.isArray(r.back.samples)) for (const s of r.back.samples) if (keep(s[1], s[3])) pts.push({ x: s[1], z: s[3] });
     }
     if (task && task.start) pts.push(task.start);
     if (task && task.target) pts.push(task.target);
@@ -271,8 +281,9 @@ export function buildTrackSvg(map, task, list, title) {
         leg.push(`<line x1="${lx}" x2="${lx + 22}" y1="8" y2="8" stroke="${colorOf(a)}" stroke-width="3"/><text x="${lx + 28}" y="12" class="txt">${esc(a)} (${list.filter(r => r.agent === a).length} runs)</text>`);
         lx += 130;
     }
-    leg.push(`<text x="${lx}" y="12" class="txt">S start, T target; X died; square gave up; clock timed out; bubble said "arrived" elsewhere; diamond hand-back; dashed = return</text></g>`);
-    const profTop = legY + 28;
+    leg.push(`<text x="${lx}" y="12" class="txt">S start, T target; dashed = return leg</text>`);
+    leg.push(`<text x="0" y="30" class="txt">X died; square gave up; clock timed out; bubble said "arrived" elsewhere; diamond route hand-back</text></g>`);
+    const profTop = legY + 46;
     const prof = profileSvg(list, layer.w, profTop);
     const height = profTop + prof.h + 12;
     const W = layer.w + pad * 2;
