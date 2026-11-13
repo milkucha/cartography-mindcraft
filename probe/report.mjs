@@ -12,7 +12,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from '
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { summarise, verdict } from './nav_verdict.mjs';
-import { evaluate as evaluateLong, rates as longRates, loadDirs, wilson, TABLE_TASKS, DRY_WATER_SECONDS } from './long_verdict.mjs';
+import { evaluate as evaluateLong, rates as longRates, loadDirs, legTargets, TABLE_TASKS, DRY_WATER_SECONDS, CLOSE_BLOCKS, NEAR_TARGET } from './long_verdict.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -63,7 +63,9 @@ if (longMode) {
 }
 
 function longRatesSection(recs) {
-    const res = longRates(recs);
+    let targets = {};
+    try { targets = legTargets(JSON.parse(readFileSync(path.join(here, 'long_tasks.json'), 'utf8'))); } catch { /* no restart counts */ }
+    const res = longRates(recs, { targets });
     const f = v => (v === null || v === undefined ? '-' : String(Math.round(v)));
     const lines = [];
     lines.push('## Arrival rates', '');
@@ -75,6 +77,25 @@ function longRatesSection(recs) {
     }
     lines.push(`| **All** | **${rate(res.overall.Topo?.arrival)}** | **${rate(res.overall.Vanilla?.arrival)}** | **${diff(res.overall.diff)}** |`);
     if (res.atLeast.of) lines.push('', `Topo arrived at least as often as Vanilla on ${res.atLeast.n} of ${res.atLeast.of} tasks.`);
+    lines.push('', '## Ended close to the target', '', `Outbound legs that ended within ${CLOSE_BLOCKS} blocks of the target (arrived or not). Arrival itself stays within 5 blocks.`, '');
+    lines.push('| Task | Topo | Vanilla |', '|---|---|---|');
+    for (const task of res.tasks) {
+        const c = res.perTask[task];
+        lines.push(`| ${task} | ${rate(c.Topo?.close)} | ${rate(c.Vanilla?.close)} |`);
+    }
+    lines.push(`| **All** | **${rate(res.overall.Topo?.close)}** | **${rate(res.overall.Vanilla?.close)}** |`);
+    lines.push('', '## Arrivals that needed a restart near the target', '',
+        `Arrived legs (out and back) on which the model re-issued its go-to command within ${NEAR_TARGET} blocks of the target, usually after Mindcraft's unstuck mode cut the trip; in brackets, all such commands over all legs.`, '');
+    lines.push('| Task | Topo | Vanilla |', '|---|---|---|');
+    for (const task of res.tasks) {
+        const c = res.perTask[task];
+        const cell = x => (x ? `${rate(x.restartArrivals)} [${x.restarts}]` : '-');
+        lines.push(`| ${task} | ${cell(c.Topo)} | ${cell(c.Vanilla)} |`);
+    }
+    {
+        const cell = x => (x ? `**${rate(x.restartArrivals)} [${x.restarts}]**` : '-');
+        lines.push(`| **All** | ${cell(res.overall.Topo)} | ${cell(res.overall.Vanilla)} |`);
+    }
     lines.push('', '## Return legs', '', 'Return legs that arrived (a return leg runs only after an outbound arrival).', '');
     lines.push('| Task | Topo | Vanilla |', '|---|---|---|');
     for (const task of res.tasks) {

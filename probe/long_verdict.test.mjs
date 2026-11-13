@@ -215,3 +215,27 @@ test('loadDirs pools several batches and tags each record', () => {
     assert.equal(r.perTask.LC.Topo.arrival.k, 1);
     assert.equal(r.batches.length, 2);
 });
+
+// ---- ended close; near-target restarts ----
+import { nearTargetRestarts, legTargets } from './long_verdict.mjs';
+
+test('nearTargetRestarts: only a go-to re-issued after an interruption, 5 to 96 blocks from the target', () => {
+    const T = { x: 0, z: 0 };
+    const go = (t, x) => [t, 'command', '!goToCoordinates(0, 64, 0, 1)', x, 64, 0];
+    assert.equal(nearTargetRestarts([go(1, 1000), [5, 'unstuck', "I'm stuck!", 40, 64, 0], go(6, 40)], T), 1);
+    assert.equal(nearTargetRestarts([go(1, 1000), go(6, 40)], T), 0, 'no interruption before it');
+    assert.equal(nearTargetRestarts([go(1, 1000), [5, 'handback', 'blocked', 2, 64, 0], go(6, 2)], T), 0, 'already arrived: a final touch');
+    assert.equal(nearTargetRestarts([go(1, 1000), [5, 'unstuck', '', 300, 64, 0], go(6, 300)], T), 0, 'far from the target');
+    assert.equal(nearTargetRestarts([[5, 'unstuck', '', 40, 64, 0], go(6, 40)], T), 0, 'the first go-to never counts');
+});
+
+test('rates: ended within 50 blocks and restart arrivals, with targets from long_tasks', () => {
+    const targets = legTargets({ tasks: [{ id: 'LC', start: { x: 0, y: 64, z: 0 }, target: { x: 1000, y: 64, z: 0 } }] });
+    assert.deepEqual(targets['LC-seen'], targets.LC);
+    const rec = (arrived, remaining, events = []) => ({ ...L('LC', 'Topo', { arrived }), events, metrics: { ...L('LC', 'Topo', { arrived }).metrics, remaining } });
+    const restarted = [[1, 'command', '!goToCoordinates(1000, 64, 0, 1)', 0, 64, 0], [9, 'unstuck', '', 960, 64, 0], [10, 'command', '!goToCoordinates(1000, 64, 0, 1)', 960, 64, 0]];
+    const r = rates([rec(true, 1, restarted), rec(false, 40), rec(false, 300)], { targets });
+    assert.equal(r.perTask.LC.Topo.close.k, 2);
+    assert.equal(r.perTask.LC.Topo.restarts, 1);
+    assert.equal(r.perTask.LC.Topo.restartArrivals.k, 1);
+});

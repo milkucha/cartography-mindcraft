@@ -207,9 +207,47 @@ export function difference(a, b) {
 /** Tasks in the pooled rates: everything in the table except M1 (postponed). */
 export const RATE_TASKS = TABLE_TASKS.filter(t => t !== 'M1');
 export const DRY_WATER_SECONDS = 2;   // "crossed without swimming": at most this many seconds in water
+export const CLOSE_BLOCKS = 50;       // "ended within 50 blocks" of the leg's target (fixed 2026-11-13, before the 10-pass run)
+export const NEAR_TARGET = 96;        // a go-to re-issued within this of the target is a near-target restart
+                                      // (route_travel's NEAR_DISTANCE: nearer than this Mindcraft's own pathfinder walks)
+const GOTO = /^!goTo(Coordinates|RememberedPlace)\b/;
+
+/** Leg targets per task id from long_tasks.json data: { LC: { out: {x, z}, back: {x, z} }, ... } (seen rows share their task's). */
+export function legTargets(longTasks) {
+    const out = {};
+    for (const t of longTasks?.tasks ?? []) {
+        if (!t.start || !t.target) continue;
+        out[t.id] = out[`${t.id}-seen`] = { out: t.target, back: t.start };
+    }
+    return out;
+}
+
+const ARRIVE_BLOCKS = 5;   // the harness's arrival radius: a go-to from closer is a final touch, not a restart
+
+/**
+ * Model go-to commands re-issued after an interruption (unstuck, a hand-back, a death) while more than
+ * ARRIVE_BLOCKS and at most NEAR_TARGET from `target`. The leg's first go-to never counts. Events: [t, kind, text, x, y, z].
+ */
+export function nearTargetRestarts(events, target) {
+    if (!target) return 0;
+    let seenGoto = false, cut = false, n = 0;
+    for (const e of events || []) {
+        if (!Array.isArray(e)) continue;
+        if (e[1] === 'unstuck' || e[1] === 'handback' || e[1] === 'death') { cut = true; continue; }
+        if (e[1] !== 'command' || !GOTO.test(String(e[2]))) continue;
+        if (seenGoto && cut && Number.isFinite(e[3]) && Number.isFinite(e[5])) {
+            const d = Math.hypot(e[3] - target.x, e[5] - target.z);
+            if (d > ARRIVE_BLOCKS && d <= NEAR_TARGET) n++;
+        }
+        seenGoto = true;
+        cut = false;
+    }
+    return n;
+}
 
 const outLeg = r => legsOf(r).find(l => l.leg !== 'back');
 const backLeg = r => legsOf(r).find(l => l.leg === 'back');
+const legEvents = (r, leg) => (leg === 'back' ? r.back?.events : r.events) ?? [];
 const countEvents = (r, kind) => [r.events, r.back?.events].flat().filter(e => Array.isArray(e) && e[1] === kind).length;
 
 /**
@@ -220,8 +258,11 @@ const countEvents = (r, kind) => [r.events, r.back?.events].flat().filter(e => A
  * - dry: LW1/LW2 outbound arrivals with at most DRY_WATER_SECONDS in water / outbound arrivals
  * - times: Topo's arrived outbound seconds (median, min, max, spread)
  * - ravine: RV falls / runs and approaches (reached the crossing) / runs
+ * - close: outbound legs that ended within CLOSE_BLOCKS of the target / outbound legs
+ * - restartArrivals: arrived legs (out and back) that needed a model go-to re-issued within NEAR_TARGET of the
+ *   target / arrived legs; restarts counts those commands over all legs. Needs `targets` (legTargets()).
  */
-export function rates(records) {
+export function rates(records, { targets = {} } = {}) {
     records = records.map(r => (r && r.variant === 'seen' ? { ...r, task: `${r.task}-seen`, kind: 'seen' } : r));
     const good = records.filter(r => r && !r.error && r.metrics && AGENTS.includes(r.agent) && kindOf(r));
     const errors = records.filter(r => r?.error).map(r => ({ task: r.task, agent: r.agent, run: r.run, batch: r.batch, error: r.error }));
@@ -235,7 +276,16 @@ export function rates(records) {
         const arrivedLegs = legs.filter(l => l.metrics.arrived).length;
         const tokens = sum(legs.map(l => l.tokens?.total));
         const seconds = outs.filter(l => l.metrics.arrived).map(l => l.metrics.seconds);
+        // near-target restarts, per leg of every run
+        const legRestarts = runs.flatMap(r => legsOf(r).map(l => ({
+            arrived: !!l.metrics.arrived,
+            n: nearTargetRestarts(legEvents(r, l.leg), targets[r.task]?.[l.leg === 'back' ? 'back' : 'out']),
+        })));
+        const arrivedLegList = legRestarts.filter(x => x.arrived);
         return {
+            close: wilson(outs.filter(l => Number.isFinite(l.metrics.remaining) && l.metrics.remaining <= CLOSE_BLOCKS).length, outs.length),
+            restarts: sum(legRestarts.map(x => x.n)),
+            restartArrivals: wilson(arrivedLegList.filter(x => x.n > 0).length, arrivedLegList.length),
             runs: runs.length,
             arrival: wilson(outs.filter(l => l.metrics.arrived).length, outs.length),
             back: wilson(backs.filter(l => l.metrics.arrived).length, backs.length),
