@@ -28,6 +28,9 @@ export const SHORE_LEG_TIMEOUT_MS = 20000; // reaching the water's edge, then re
 export const SHORE_BUDGET = 150;          // blocks of shore walked without progress before trying the other side
 export const SHORE_PROGRESS = 8;          // blocks the straight-line distance to the target must drop to count
 export const SHORE_TRIP_MAX = 600;        // blocks of shore-following per trip, both sides together
+export const MAX_UNSTUCK_RESUMES = 2;     // routed trips resumed after Mindcraft's unstuck mode, per trip
+export const UNSTUCK_REPEAT_RADIUS = 10;  // stuck again this close to an earlier stuck spot: hand back
+const UNSTUCK_ACTION = 'mode:unstuck';
 export const HANDBACK = {
     damageDrop: 2,                        // health points lost since the last check
     lowHealth: 8,
@@ -136,8 +139,9 @@ function defaultDeps() {
 
 // ---- trip bookkeeping ----
 class Trip {
-    constructor(agent, target, closeness, label, deps) {
+    constructor(agent, target, closeness, label, deps, resume = null) {
         this.agent = agent;
+        this.resume = resume;       // {count, spots, overrides}: unstuck resumes so far on this trip
         this.bot = agent.bot;
         this.target = target;
         this.closeness = closeness;
@@ -363,7 +367,12 @@ function handBack(trip, status, code, why, extra = '') {
     const text = `Stopped on the way to (${round(trip.target.x)}, ${round(trip.target.z)}): ${why}. `
         + `Trip so far: ${trip.report()}. About ${left} blocks to go${extra ? `. ${extra}` : ''}. To resume, ${resumeHint(trip)}.`;
     // An interrupted action reports nothing on develop: no output, no experience log.
-    if (status === 'cancelled') { logEnd(trip, status, code); return { status, text, code }; }
+    if (status === 'cancelled') {
+        logEnd(trip, status, code);
+        resumeAfterUnstuck(trip.agent, trip.target,
+            { closeness: trip.closeness, label: trip.label, resume: trip.resume });
+        return { status, text, code };
+    }
     logTrip(trip, `trip towards (${round(trip.target.x)},${round(trip.target.z)}) stopped: ${why}; ${trip.report()}`);
     return finish(trip, status, text, code);
 }
@@ -377,11 +386,13 @@ function logTrip(trip, text) {
  * Travel toward `target` ({x, y|null, z}) by routed legs.
  * @returns {Promise<object|null>} a tool result, or null to let the caller use plain pathfinding.
  */
-export async function routedTravel(agent, target, { closeness = 2, label = null, deps: overrides = {} } = {}) {
+export async function routedTravel(agent, target, { closeness = 2, label = null, deps: overrides = {}, resume = null } = {}) {
     const deps = { ...defaultDeps(), ...overrides };
     if (!shouldRoute(agent, target)) return null;
     const bot = agent.bot;
-    const trip = new Trip(agent, target, closeness, label, deps);
+    const trip = new Trip(agent, target, closeness, label, deps,
+        { count: resume?.count ?? 0, spots: resume?.spots ?? [], overrides });
+    if (resume?.count) trip.phrase(`resumed after getting stuck${resume.count > 1 ? ` (${resume.count} times)` : ''}`);
     let plan = null;
     let finished = false;
     let fails = 0;
@@ -631,8 +642,68 @@ export async function routeOrNull(agent, target, opts = {}) {
     try {
         return await routedTravel(agent, target, opts);
     } catch (error) {
-        if (error?.code === 'timeout' || error?.code === 'interrupted' || agent?.bot?.interrupt_code || error?.name === 'AbortError') throw error;
+        if (error?.code === 'timeout' || error?.code === 'interrupted' || agent?.bot?.interrupt_code || error?.name === 'AbortError') {
+            if (agent?.bot?.interrupt_code || error?.code === 'interrupted') {
+                resumeAfterUnstuck(agent, target, { closeness: opts.closeness ?? 2, label: opts.label ?? null,
+                    resume: { count: opts.resume?.count ?? 0, spots: opts.resume?.spots ?? [], overrides: opts.deps ?? {} } });
+            }
+            throw error;
+        }
         console.warn('[route] failed, using plain pathfinding:', error?.message || error);
         return null;
     }
+}
+
+// ---- resuming after Mindcraft's unstuck mode ----
+/**
+ * Mindcraft's `unstuck` mode (modes.js) cancels the running action, and `!goToCoordinates` is not
+ * resumable, so stock Mindcraft asks the model to restart the trip (and it sometimes stops instead).
+ * With routing on, and only when the action was stopped by `mode:unstuck`, this registers a one-shot
+ * Mindcraft resume: once unstuck is done (and the agent idle) the trip is re-planned from the new
+ * position, and its result is sent to the model as a system message. At most MAX_UNSTUCK_RESUMES per
+ * trip; stuck again within UNSTUCK_REPEAT_RADIUS of an earlier stuck spot hands back as before.
+ * Any other interruption (`!stop`, combat, a player, death) is untouched.
+ * @returns {boolean} true when a resume was registered (the stock re-prompt is then skipped).
+ */
+export function resumeAfterUnstuck(agent, target, { closeness = 2, label = null, resume = null } = {}) {
+    const actions = agent?.actions;
+    if (!actions || actions.interruptedBy !== UNSTUCK_ACTION) return false;
+    if (!routingEnabled(agent)) return false;
+    const pos = agent.bot?.entity?.position;
+    if (!pos || !Number.isFinite(target?.x) || !Number.isFinite(target?.z)) return false;
+    const ctx = resume ?? { count: 0, spots: [], overrides: {} };
+    const debug = cfg(agent, 'topography_debug', false);
+    const why = ctx.count >= MAX_UNSTUCK_RESUMES ? 'resume cap'
+        : ctx.spots.some(s => hdist(s.x, s.z, pos.x, pos.z) < UNSTUCK_REPEAT_RADIUS) ? 'stuck again at the same spot' : null;
+    if (why) {
+        if (debug) console.log(`[route] unstuck: hand back (${why})`);
+        return false;
+    }
+    const next = { count: ctx.count + 1, spots: [...ctx.spots, { x: pos.x, z: pos.z }], overrides: ctx.overrides ?? {} };
+    const actionLabel = actions.currentActionLabel || 'action:goToCoordinates';
+    const seq = actions.actionCount ?? 0;   // includes the unstuck action now starting
+    const tell = (text) => setTimeout(() => agent.handleMessage?.('system', text), 0);
+    if (debug) console.log(`[route] unstuck: resume ${next.count}/${MAX_UNSTUCK_RESUMES} registered at (${round(pos.x)},${round(pos.z)})`);
+    actions.resume_name = actionLabel;
+    actions.resume_func = async () => {
+        actions.cancelResume?.();   // one shot: a later idle never re-runs it
+        if ((actions.actionCount ?? 0) !== seq + 1) {
+            // something else ran in between: do not walk off; tell the model what stock Mindcraft would have
+            tell(`(AUTO MESSAGE)Your previous action '${actionLabel}' was interrupted by unstuck.\nRespond accordingly.`);
+            return;
+        }
+        if (debug) console.log(`[route] unstuck: resuming the trip to (${round(target.x)},${round(target.z)})`);
+        const result = await routeOrNull(agent, target, { closeness, label, resume: next, deps: next.overrides });
+        if (result?.status === 'cancelled') return;   // interrupted again: resumed again, or Mindcraft re-prompts
+        let text = result?.text;
+        if (!result) {
+            // no longer a routed trip (e.g. now near the target): the plain pathfinder, as the command does
+            const goTo = next.overrides.goTo ?? defaultGoTo;
+            if (Number.isFinite(target.y)) await goTo(agent.bot, target.x, target.y, target.z, closeness);
+            if (interrupted(agent.bot)) return;
+            text = String(agent.bot.output ?? '').trim() || `Walked toward (${round(target.x)}, ${round(target.z)}).`;
+        }
+        tell(`(AUTO MESSAGE)Your action '${actionLabel}' was stopped by unstuck mode and resumed automatically. ${text}`);
+    };
+    return true;
 }
