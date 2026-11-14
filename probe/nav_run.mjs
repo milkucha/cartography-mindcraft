@@ -195,6 +195,13 @@ export function reachedPoint(samples, point, radius = 16) {
     return samples.some(s => Number.isFinite(s.x) && Math.hypot(s.x - point.x, s.z - point.z) <= radius);
 }
 
+/**
+ * True when the Mindcraft log shows the agent process crashed and was restarted. Checked before the
+ * prompt: a bot restarted then (it reappears where the last run ended and gets "Agent process
+ * restarted.") does not run the task as set, so the run is retried instead of scored.
+ */
+export const restartedBeforePrompt = log => /Restarting agent|Agent process exited|\[cleanKill\]/.test(String(log || ''));
+
 /** True when an agent chat line claims arrival. */
 export const claimsArrival = text => /\barrived\b/i.test(String(text || ''))
     && !/(\bnot|n't|\byet to)\b[^.!?]{0,20}\barrived\b/i.test(String(text || ''));

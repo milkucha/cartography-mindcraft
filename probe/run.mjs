@@ -24,7 +24,7 @@ import { scoreP1, scoreP2, scoreP3, scoreP4 } from './score.mjs';
 import {
     loadNavTasks, selectNav, isNavSelection, evaluateEnd, pathLength, waterSeconds, deathsPattern,
     countCommands, routeEnds, countHandbacks, navPrompt,
-    isLongSelection, selectLong, splitVariant, claimsArrival, longKind, legTimeoutSeconds, evaluateLegEnd, evaluateLakeEnd, legExtras, rvMetrics,
+    isLongSelection, selectLong, splitVariant, claimsArrival, restartedBeforePrompt, longKind, legTimeoutSeconds, evaluateLegEnd, evaluateLakeEnd, legExtras, rvMetrics,
     notRunBack, returnPrompt, statedCoords, findSavedPlace, usedSavedPlace, nearbyHandback, classifyLogLine,
     makeEvent, lineSplitter, normalizeNavTasks, RETURN_DELAY_SECONDS,
 } from './nav_run.mjs';
@@ -905,6 +905,7 @@ async function runLongOnce(taskId, agentName, run, task, navMap, variant = 'cold
                 record.looked = (task.look || []).length;
             }
             if (agentName === 'Topo') await settleTopo(agentName, start);
+            if (restartedBeforePrompt(mc.log())) throw new Error('agent restarted before the prompt');
             placeWatcher(agentName);
             const timeoutS = legTimeoutSeconds(taskId);
             const out = await runLeg({
@@ -980,7 +981,7 @@ async function runLong() {
                             break;
                         } catch (error) {
                             const message = String(error?.message || error);
-                            if (attempt === 1 && /timeout waiting|EADDRINUSE|did not spawn|kicked|ECONN|socket hang up/i.test(message)) {
+                            if (attempt === 1 && /timeout waiting|EADDRINUSE|did not spawn|kicked|ECONN|socket hang up|restarted before the prompt/i.test(message)) {
                                 console.warn(`    retrying ${id}-${variant} ${agentName} run ${run}: ${message}`);
                                 await settle(3000);
                                 continue;

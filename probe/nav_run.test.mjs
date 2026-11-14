@@ -281,3 +281,10 @@ test('scored selects long, MT-seen and RV; M1 only when named', async () => {
     assert.deepEqual(selectLong('scored,M1').at(-1), 'M1');
     assert.equal(isLongSelection('scored'), true);
 });
+
+test('restartedBeforePrompt: a crashed and restarted agent process', async () => {
+    const { restartedBeforePrompt } = await import('./nav_run.mjs');
+    assert.equal(restartedBeforePrompt('Topo spawned.\n[topography] perception ok'), false);
+    assert.equal(restartedBeforePrompt('[cleanKill] Topo: Disconnected from MindServer.\nAgent process exited with code 1\nRestarting agent...'), true);
+    assert.equal(restartedBeforePrompt(''), false);
+});
