@@ -65,8 +65,8 @@ scanning and storage. A save or the Fabric plugin can still be used as an option
 
 **On-demand commands:** `!topography`, `!area_composition`, `!landforms`, `!shoreline`,
 `!flatAreas`, `!bridgeSpan`, `!recall`, `!overview`. `$TOPOGRAPHY` is injected into the prompt (cap 1200
-characters) and `/route` backs `!goToCoordinates` for far targets. Routing is **off by default**
-pending the maintainer's decision; the natural-world navigation retest's verdict is **ship on** (with
+characters) and `/route` backs `!goToCoordinates` for far targets. Routing is **on by default**
+(`topography_routing: false` turns it off); the natural-world navigation retest's verdict is **ship on** (with
 routing on and a model driving, Topo arrived in 18 of 18 trips against 17 of 18 for plain Mindcraft,
 with 0 deaths against 1, and went around the 124-block lake in 3 of 3 runs where plain Mindcraft swam
 straight across every time). Two router fixes preceded that run: the reroute guard applies only after
@@ -86,7 +86,7 @@ last seen. Chunk decoding is version-dependent: 1.20.1 is the tested version. `/
 save; without one it answers `unavailable`.
 
 **Settings (defaults in code):** `topography_enabled` (true), `topography_feed` (`bot` | `off`),
-`topography_perception` (true), `topography_routing` (false, experimental), `topography_debug`
+`topography_perception` (true), `topography_routing` (true), `topography_debug`
 (false), `topography_render_chunks` (16), `topography_max_chars` (1200),
 `topography_perception_timeout_ms` (1500), `topography_far_line` (true), `topography_token` (unset;
 also `TOPOGRAPHY_TOKEN`).

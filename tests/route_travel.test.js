@@ -101,10 +101,10 @@ test('topography disabled (master switch or routing switch) is vanilla', async (
     }
 });
 
-test('routing is off by default in the release (experimental)', () => {
+test('routing is on by default (no profile or settings override)', () => {
     const agent = makeAgent();
     agent.prompter.profile = {}; // no per-profile override
-    assert.equal(shouldRoute(agent, { x: 400, y: null, z: 0 }), false);
+    assert.equal(shouldRoute(agent, { x: 400, y: null, z: 0 }), true);
 });
 
 test('the nether and unknown coordinates are not routed', async () => {
