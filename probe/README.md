@@ -167,3 +167,26 @@ Verdict rules, per task-variant and agent (A arrivals of 3, D deaths, G gave-ups
 - R4 cost: median Topo tokens <= 2x Vanilla's.
 
 SHIP ON = all pass; KEEP EXPERIMENTAL = R1 and R2 pass, another fails; WORSE THAN PLAIN = R1 or R2 fails. Time, path and water time are reported, not judged. The verdict is a recommendation.
+
+## Long-route test
+
+1000-block routes on the fixed seed `6542604540806855638` (tasks frozen in `long_tasks.json`; plan and
+results in the umbrella repo's `LONG_ROUTE_TEST_PLAN.md`, `LONG_ROUTE_REPORT.md`, `HANDOVER.md`).
+
+```
+node probe/run.mjs --tasks scored --agents Topo --runs 3 --feed bot --build release --results <name>
+node probe/report.mjs --long probe/results/<a> probe/results/<b> --out summary.md
+node probe/nav_tracks.mjs probe/results/<name> --map probe/long_map.json --tasks probe/long_tasks.json
+node probe/nav_replay.mjs probe/results/<name> --map probe/long_map.json --tasks probe/long_tasks.json
+```
+
+- `--tasks scored` = LC, LW1, LW2, MT (with return leg), MT-seen (MT after a look round its area) and RV
+  (ravine); M1 (named places) runs only when named. Single ids and comma lists work too.
+- The world is restored from `world-pristine` at every server start (`world_reset.mjs`); with both agents in one
+  invocation the order alternates per task.
+- A run whose bot restarted before the prompt is retried, not scored. The first run of each task in a fresh
+  world usually times out once waiting for Topo's seen ledger and passes on the retry.
+- `report.mjs --long` prints arrival rates with 95% Wilson intervals, the Topo - Vanilla difference (Newcombe),
+  return legs, tokens per arrival, water, arrival-time spread, the ravine, "ended within 50 blocks",
+  near-target restarts, unstuck interruptions and resumes; several folders are pooled.
+- `long_fix_rv.mjs` is only for records from before 2026-11-13 (the runner now computes the RV metrics).
