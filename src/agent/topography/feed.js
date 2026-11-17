@@ -6,7 +6,7 @@
  * into the same queue, and a small pump serialises at most 4 chunks per turn
  * from `bot.world.getColumn` (a chunk that is no longer loaded is skipped).
  *
- * Contract (CONTRACT.md, `POST /chunk_raw`): names, not state ids; single-value
+ * Contract (cartography-service docs/CONTRACT.md, `POST /chunk_raw`): names, not state ids; single-value
  * sections have no `data`; indirect containers are `packed` with their own bit
  * width; direct containers are converted to a local name palette and sent as
  * `u16`. Sections that are entirely air are omitted. Biomes ride along.
@@ -369,7 +369,7 @@ export class Feed {
         return null;
     }
 
-    /** Serialise one loaded column per CONTRACT.md `POST /chunk_raw`; null when not loaded. */
+    /** Serialise one loaded column per the service contract (`POST /chunk_raw`); null when not loaded. */
     serialize(cx, cz) {
         const column = this.bot?.world?.getColumn?.(cx, cz);
         if (!column || !Number.isFinite(column.minY) || !Number.isFinite(column.worldHeight))
