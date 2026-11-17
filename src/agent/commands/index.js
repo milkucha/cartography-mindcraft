@@ -19,7 +19,7 @@ const TOPOGRAPHY_COMMANDS = new Set([
 
 function topographyDisabled(agent) {
     const profile = agent?.prompter?.profile;
-    const enabled = profile?.topography_enabled ?? settings.topography_enabled ?? true;
+    const enabled = profile?.cartography_enabled ?? settings.cartography_enabled ?? true;
     return enabled === false;
 }
 

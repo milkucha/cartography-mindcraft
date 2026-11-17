@@ -52,7 +52,7 @@ export class SeenReporter {
     }
 
     enabled() {
-        return cfg(this.agent, 'topography_enabled', true) !== false && cfg(this.agent, 'topography_seen_only', true) !== false;
+        return cfg(this.agent, 'cartography_enabled', true) !== false && cfg(this.agent, 'topography_seen_only', true) !== false;
     }
 
     dimension() {

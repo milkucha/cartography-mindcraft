@@ -62,7 +62,7 @@ export class Feed {
     }
 
     enabled() {
-        if (cfg(this.agent, 'topography_enabled', true) === false)
+        if (cfg(this.agent, 'cartography_enabled', true) === false)
             return false;
         return cfg(this.agent, 'topography_feed', 'bot') !== 'off';
     }

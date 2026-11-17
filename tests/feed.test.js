@@ -177,8 +177,8 @@ test('a failed batch is retried once, then dropped with a resync; no throw', asy
 });
 
 test('a token is sent as Authorization: Bearer', async () => {
-    const saved = settings.topography_token;
-    settings.topography_token = 's3cret';
+    const saved = settings.cartography_token;
+    settings.cartography_token = 's3cret';
     try {
         const { feed, bot, calls } = makeFeed({ column: makeColumn() });
         bot.emit('chunkColumnLoad', { x: 0, z: 0 });
@@ -186,7 +186,7 @@ test('a token is sent as Authorization: Bearer', async () => {
         const rawCall = calls.find(c => String(c.url).endsWith('/chunk_raw'));
         assert.equal(rawCall.init.headers.Authorization, 'Bearer s3cret');
     } finally {
-        settings.topography_token = saved;
+        settings.cartography_token = saved;
     }
 });
 

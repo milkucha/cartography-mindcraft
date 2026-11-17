@@ -59,7 +59,7 @@ function cfg(agent, key, fallback) {
 }
 
 export function routingEnabled(agent) {
-    if (cfg(agent, 'topography_enabled', true) === false) return false;
+    if (cfg(agent, 'cartography_enabled', true) === false) return false;
     return cfg(agent, 'topography_routing', true) !== false;
 }
 

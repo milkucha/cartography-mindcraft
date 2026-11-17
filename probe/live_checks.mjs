@@ -20,7 +20,7 @@ const arg = (name, fallback = null) => {
     return i >= 0 ? process.argv[i + 1] : fallback;
 };
 const MINDCRAFT = path.resolve(arg('mindcraft', path.join(here, '..')));
-const SERVICE = process.env.TOPOGRAPHY_SERVICE
+const SERVICE = process.env.CARTOGRAPHY_SERVICE
     || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Mindcraft-Topography/worktrees/service-stage1';
 const SERVICE_PORT = Number(arg('port', '8090'));
 const MINDSERVER_PORT = Number(arg('mindserver-port', '8081'));

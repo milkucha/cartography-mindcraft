@@ -9,7 +9,7 @@ import { clearPerceptionCache } from '../src/agent/topography/service.js';
 
 // The topography prompt hooks ($TOPOGRAPHY / $TOPO_GUIDE) must be present in the
 // default templates, render when the layer is on, and leave prompts untouched
-// (identical to CE develop) when `topography_enabled: false`.
+// (identical to CE develop) when `cartography_enabled: false`.
 
 const root = process.cwd();
 const temporary = mkdtempSync(path.join(tmpdir(), 'mindcraft-prompts-'));
@@ -67,7 +67,7 @@ test('topography on: prompts render the block and the compass guide', async () =
 });
 
 test('topography off: prompts render exactly as CE develop (no terrain text)', async () => {
-    const p = make({ topography_enabled: false });
+    const p = make({ cartography_enabled: false });
     for (const key of ['conversing', 'coding']) {
         const out = await render(p, p.profile[key]);
         assert.doesNotMatch(out, /TOPOGRAPHY|North is -Z|topograph/i, key);

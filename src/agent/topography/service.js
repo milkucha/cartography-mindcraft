@@ -12,8 +12,8 @@ let lastPushKey = null;
 let lastPushAt = 0;
 
 export function getServiceUrl() {
-    const configured = globalThis.process?.env?.TOPOGRAPHY_SERVICE_URL
-        || settings.topography_service_url
+    const configured = globalThis.process?.env?.CARTOGRAPHY_SERVICE_URL
+        || settings.cartography_service_url
         || DEFAULT_SERVICE_URL;
     return configured.replace(/\/+$/, '');
 }
@@ -22,10 +22,10 @@ export function clearPerceptionCache() {
     cache.clear();
 }
 
-/** Headers for every service request; adds the shared bearer token when `topography_token` is set. */
+/** Headers for every service request; adds the shared bearer token when `cartography_token` is set. */
 export function serviceHeaders(extra = {}) {
     const headers = { ...extra };
-    const token = settings.topography_token || globalThis.process?.env?.TOPOGRAPHY_TOKEN;
+    const token = settings.cartography_token || globalThis.process?.env?.CARTOGRAPHY_TOKEN;
     if (token)
         headers.Authorization = `Bearer ${token}`;
     return headers;
@@ -91,7 +91,7 @@ export function terrainAgentName(agent) {
 function isEnabled(opts) {
     if (opts.enabled !== undefined)
         return opts.enabled !== false;
-    if (settings.topography_enabled === false)
+    if (settings.cartography_enabled === false)
         return false;
     return (settings.topography_perception ?? true) !== false;
 }
@@ -679,7 +679,7 @@ export function pushPosition(agent, opts = {}) {
  */
 export function pushPositionIfMoved(agent, opts = {}) {
     const profile = agent?.prompter?.profile;
-    const master = profile?.topography_enabled ?? settings.topography_enabled ?? true;
+    const master = profile?.cartography_enabled ?? settings.cartography_enabled ?? true;
     const perception = master && (profile?.topography_perception ?? settings.topography_perception ?? true);
     pushPosition(agent, {
         enabled: opts.enabled ?? perception,

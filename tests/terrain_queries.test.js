@@ -46,11 +46,11 @@ test.before(async () => {
         res.end(JSON.stringify(fixture || { error: 'unknown endpoint' }));
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-    globalThis.process.env.TOPOGRAPHY_SERVICE_URL = `http://127.0.0.1:${server.address().port}`;
+    globalThis.process.env.CARTOGRAPHY_SERVICE_URL = `http://127.0.0.1:${server.address().port}`;
 });
 
 test.after(async () => {
-    delete globalThis.process.env.TOPOGRAPHY_SERVICE_URL;
+    delete globalThis.process.env.CARTOGRAPHY_SERVICE_URL;
     await new Promise(resolve => server.close(resolve));
 });
 

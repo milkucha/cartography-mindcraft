@@ -142,46 +142,46 @@ test.before(async () => {
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     baseUrl = `http://127.0.0.1:${server.address().port}`;
-    previousEnv = process.env.TOPOGRAPHY_SERVICE_URL;
-    previousUrlSetting = settings.topography_service_url;
-    process.env.TOPOGRAPHY_SERVICE_URL = baseUrl;
+    previousEnv = process.env.CARTOGRAPHY_SERVICE_URL;
+    previousUrlSetting = settings.cartography_service_url;
+    process.env.CARTOGRAPHY_SERVICE_URL = baseUrl;
     clearPerceptionCache();
 });
 
 test.after(async () => {
     if (previousEnv === undefined)
-        delete process.env.TOPOGRAPHY_SERVICE_URL;
+        delete process.env.CARTOGRAPHY_SERVICE_URL;
     else
-        process.env.TOPOGRAPHY_SERVICE_URL = previousEnv;
+        process.env.CARTOGRAPHY_SERVICE_URL = previousEnv;
     if (previousUrlSetting === undefined)
-        delete settings.topography_service_url;
+        delete settings.cartography_service_url;
     else
-        settings.topography_service_url = previousUrlSetting;
+        settings.cartography_service_url = previousUrlSetting;
     delete settings.topography_perception;
     clearPerceptionCache();
     await new Promise(resolve => server.close(resolve));
 });
 
 test('getServiceUrl prefers env, then settings, then the default', () => {
-    const savedEnv = process.env.TOPOGRAPHY_SERVICE_URL;
-    const savedSetting = settings.topography_service_url;
+    const savedEnv = process.env.CARTOGRAPHY_SERVICE_URL;
+    const savedSetting = settings.cartography_service_url;
     try {
-        delete process.env.TOPOGRAPHY_SERVICE_URL;
-        delete settings.topography_service_url;
+        delete process.env.CARTOGRAPHY_SERVICE_URL;
+        delete settings.cartography_service_url;
         assert.equal(getServiceUrl(), 'http://127.0.0.1:8090');
-        settings.topography_service_url = 'http://settings.test:9000/';
+        settings.cartography_service_url = 'http://settings.test:9000/';
         assert.equal(getServiceUrl(), 'http://settings.test:9000');
-        process.env.TOPOGRAPHY_SERVICE_URL = 'http://env.test:9001/';
+        process.env.CARTOGRAPHY_SERVICE_URL = 'http://env.test:9001/';
         assert.equal(getServiceUrl(), 'http://env.test:9001');
     } finally {
         if (savedEnv === undefined)
-            delete process.env.TOPOGRAPHY_SERVICE_URL;
+            delete process.env.CARTOGRAPHY_SERVICE_URL;
         else
-            process.env.TOPOGRAPHY_SERVICE_URL = savedEnv;
+            process.env.CARTOGRAPHY_SERVICE_URL = savedEnv;
         if (savedSetting === undefined)
-            delete settings.topography_service_url;
+            delete settings.cartography_service_url;
         else
-            settings.topography_service_url = savedSetting;
+            settings.cartography_service_url = savedSetting;
     }
 });
 
@@ -260,9 +260,9 @@ test('a profile can override the global perception setting', async () => {
     }
 });
 
-test('topography_enabled false removes the block, docs, and commands', async () => {
+test('cartography_enabled false removes the block, docs, and commands', async () => {
     clearPerceptionCache();
-    const profile = { topography_enabled: false };
+    const profile = { cartography_enabled: false };
     const agent = {
         bot: { entity: { position: { x: 10, y: 64, z: 10 } } },
         blocked_actions: [],

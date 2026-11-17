@@ -18,7 +18,7 @@ import { startServer } from './server.mjs';
 import { Feed } from '../src/agent/topography/feed.js';
 
 const gunzipAsync = promisify(gunzip);
-const SERVICE = process.env.TOPOGRAPHY_SERVICE
+const SERVICE = process.env.CARTOGRAPHY_SERVICE
     || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Mindcraft-Topography/worktrees/service-stage1';
 const NATURAL_DIR = process.env.MC_TEST_WORLD_DIR || 'C:/Users/milkucha/AppData/Local/Temp/opencode/seed-0';
 const PORT = Number(process.env.SPIKE_PORT || '8090');

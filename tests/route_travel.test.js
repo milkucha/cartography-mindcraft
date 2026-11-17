@@ -93,7 +93,7 @@ test('a loaded chunk but a null y still routes: the route supplies the ground y'
 });
 
 test('topography disabled (master switch or routing switch) is vanilla', async () => {
-    for (const profile of [{ topography_enabled: false }, { topography_routing: false }]) {
+    for (const profile of [{ cartography_enabled: false }, { topography_routing: false }]) {
         const agent = makeAgent({ profile });
         const fetchRoute = stepRoute();
         assert.equal(await run(agent, { x: 400, y: 70, z: 0 }, makeDeps(agent, { fetchRoute })), null);

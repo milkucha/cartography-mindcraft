@@ -52,9 +52,9 @@ scanning and storage. A save or the Fabric plugin can still be used as an option
 2. In this fork, set the profile or `settings.js`:
    ```json
    {
-     "topography_enabled": true,
+     "cartography_enabled": true,
      "topography_feed": "bot",
-     "topography_service_url": "http://127.0.0.1:8090"
+     "cartography_service_url": "http://127.0.0.1:8090"
    }
    ```
    Every setting has an in-code default; a profile entry is enough. Point Mindcraft at the server in
@@ -85,12 +85,12 @@ ledger). Anything else is "unexplored", never guessed; a chunk it has left is sh
 last seen. Chunk decoding is version-dependent: 1.20.1 is the tested version. `/survey` needs a
 save; without one it answers `unavailable`.
 
-**Settings (defaults in code):** `topography_enabled` (true), `topography_feed` (`bot` | `off`),
+**Settings (defaults in code):** `cartography_enabled` (true), `topography_feed` (`bot` | `off`),
 `topography_perception` (true), `topography_routing` (true), `topography_debug`
 (false), `topography_render_chunks` (16), `topography_max_chars` (1200),
-`topography_perception_timeout_ms` (1500), `topography_far_line` (true), `topography_token` (unset;
-also `TOPOGRAPHY_TOKEN`).
-`topography_enabled: false` makes this branch behave as CE `develop`.
+`topography_perception_timeout_ms` (1500), `topography_far_line` (true), `cartography_token` (unset;
+also `CARTOGRAPHY_TOKEN`).
+`cartography_enabled: false` makes this branch behave as CE `develop`.
 
 **See:** `CONTRACT.md` in the umbrella repo for the HTTP interface, and `docs/PROBE_RELEASE.md`
 for the measured comparison against plain Mindcraft and vision.

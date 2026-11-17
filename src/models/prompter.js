@@ -148,7 +148,7 @@ export class Prompter {
             let inventory = await getCommand('!inventory').perform(this.agent);
             prompt = prompt.replaceAll('$INVENTORY', inventory);
         }
-        const topographyEnabled = this.profile?.topography_enabled ?? settings.topography_enabled ?? true;
+        const topographyEnabled = this.profile?.cartography_enabled ?? settings.cartography_enabled ?? true;
         const perceptionEnabled = topographyEnabled && (this.profile?.topography_perception ?? settings.topography_perception ?? true);
         const topographyDebug = this.profile?.topography_debug ?? settings.topography_debug ?? false;
         if (prompt.includes('$TOPOGRAPHY')) {

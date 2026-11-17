@@ -52,8 +52,8 @@ test('fetchPerception adds the settlement line, and still injects the block when
         }
         res.writeHead(500); res.end('{"error":"boom"}');
     });
-    const previous = process.env.TOPOGRAPHY_SERVICE_URL;
-    process.env.TOPOGRAPHY_SERVICE_URL = `http://127.0.0.1:${server.address().port}`;
+    const previous = process.env.CARTOGRAPHY_SERVICE_URL;
+    process.env.CARTOGRAPHY_SERVICE_URL = `http://127.0.0.1:${server.address().port}`;
     try {
         const agent = { name: 'Bot', prompter: { profile: {} }, bot: { entity: { position: { x: 281, y: 64, z: -747 } }, game: { dimension: 'overworld' } } };
         clearPerceptionCache();
@@ -67,7 +67,7 @@ test('fetchPerception adds the settlement line, and still injects the block when
         assert.match(without, /nearest water: east, 23 blocks/, 'perception survives a failing /settlements');
         assert.doesNotMatch(without, /settlement/);
     } finally {
-        if (previous === undefined) delete process.env.TOPOGRAPHY_SERVICE_URL; else process.env.TOPOGRAPHY_SERVICE_URL = previous;
+        if (previous === undefined) delete process.env.CARTOGRAPHY_SERVICE_URL; else process.env.CARTOGRAPHY_SERVICE_URL = previous;
         clearPerceptionCache();
         server.close();
     }

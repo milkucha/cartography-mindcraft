@@ -35,14 +35,14 @@ test('Vanilla/Eyes/Topo: valid unique names, one shared chat model', () => {
 
 test('Vanilla and Eyes are plain Mindcraft: topography off and upstream prompts', () => {
     for (const p of [P.Vanilla, P.Eyes]) {
-        assert.equal(p.topography_enabled, false);
+        assert.equal(p.cartography_enabled, false);
         for (const k of ['conversing', 'coding', 'saving_memory'])
             assert.doesNotMatch(p[k], /\$(TOPOGRAPHY|TOPO_GUIDE)/, `${p.name}.${k}`);
     }
 });
 
 test('Topo adds only topography: upstream prompts, no vision; only Eyes has vision', () => {
-    assert.notEqual(P.Topo.topography_enabled, false);
+    assert.notEqual(P.Topo.cartography_enabled, false);
     assert.equal(P.Topo.topography_routing, true);
     assert.equal(P.Topo.topography_debug, true);
     for (const k of ['conversing', 'coding', 'saving_memory']) assert.equal(P.Topo[k], undefined);

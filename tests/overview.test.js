@@ -108,13 +108,13 @@ test('!overview is listed for Topo and refused when topography is off', async ()
     const enabled = getCommandDocs({ blocked_actions: [], prompter: { profile: {} } });
     assert.match(enabled, /!overview:/);
     assert.match(enabled, /far water, high ground, built areas and terrain by direction/);
-    const disabled = getCommandDocs({ blocked_actions: [], prompter: { profile: { topography_enabled: false } } });
+    const disabled = getCommandDocs({ blocked_actions: [], prompter: { profile: { cartography_enabled: false } } });
     assert.doesNotMatch(disabled, /!overview:/);
     const agent = {
         name: 'Topo',
         bot: { entity: { position: { x: 0, y: 64, z: 0 } }, game: { dimension: 'minecraft:overworld' } },
         blocked_actions: [],
-        prompter: { profile: { topography_enabled: false } }
+        prompter: { profile: { cartography_enabled: false } }
     };
     assert.match(await executeCommand(agent, '!overview(2048)'), /disabled/);
 });

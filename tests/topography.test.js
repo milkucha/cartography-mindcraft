@@ -98,11 +98,11 @@ test.before(async () => {
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     baseUrl = `http://127.0.0.1:${server.address().port}`;
-    globalThis.process.env.TOPOGRAPHY_SERVICE_URL = baseUrl;
+    globalThis.process.env.CARTOGRAPHY_SERVICE_URL = baseUrl;
 });
 
 test.after(async () => {
-    delete globalThis.process.env.TOPOGRAPHY_SERVICE_URL;
+    delete globalThis.process.env.CARTOGRAPHY_SERVICE_URL;
     await new Promise(resolve => server.close(resolve));
 });
 
@@ -142,9 +142,9 @@ test('!landforms is registered, guarded like its siblings and formats full detai
     assert.match(output, /missing chunks: 2/);
     assert.match(output, /unexplored: 3 chunks/);
     const disabled = await commands.executeCommand(
-        { blocked_actions: [], prompter: { profile: { topography_enabled: false } } }, '!landforms(0,0,128)');
+        { blocked_actions: [], prompter: { profile: { cartography_enabled: false } } }, '!landforms(0,0,128)');
     assert.match(disabled, /disabled/);
-    const docs = commands.getCommandDocs({ blocked_actions: [], prompter: { profile: { topography_enabled: false } } });
+    const docs = commands.getCommandDocs({ blocked_actions: [], prompter: { profile: { cartography_enabled: false } } });
     assert.doesNotMatch(docs, /!landforms:/);
 });
 
@@ -174,12 +174,12 @@ test('service errors are surfaced as compact text', async () => {
     const output = await command('!area_composition').perform(null, 500, 0, 1);
     assert.equal(output, 'Topography error: boom');
 
-    const previous = globalThis.process.env.TOPOGRAPHY_SERVICE_URL;
-    globalThis.process.env.TOPOGRAPHY_SERVICE_URL = 'http://127.0.0.1:1';
+    const previous = globalThis.process.env.CARTOGRAPHY_SERVICE_URL;
+    globalThis.process.env.CARTOGRAPHY_SERVICE_URL = 'http://127.0.0.1:1';
     try {
         const unreachable = await command('!topography').perform(null, 0, 0, 1, 1);
         assert.match(unreachable, /Topography error: cannot reach topography service/);
     } finally {
-        globalThis.process.env.TOPOGRAPHY_SERVICE_URL = previous;
+        globalThis.process.env.CARTOGRAPHY_SERVICE_URL = previous;
     }
 });
