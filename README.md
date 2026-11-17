@@ -34,10 +34,10 @@ Mindcraft CE is the experimental fork of Mindcraft, featuring unique implementat
 > [!Warning]
 > Some of the new features may not work right, proceed at your own risk. If you encounter problems, consider contributing by submitting a pull request to the corresponding branch.
 
-## Topography layer (this fork)
+## Cartography (this fork)
 
-This fork adds a map that Mindcraft builds from the chunks it loads, and uses it to answer terrain
-questions (and, experimentally, to route far targets). It needs **no server mod and no access to the
+This fork adds [Cartography for Mindcraft-CE](https://github.com/milkucha/cartography-service): a map that
+Mindcraft builds from the chunks it loads, used to answer terrain questions and to route far targets. It needs **no server mod and no access to the
 world save**: the bot forwards loaded chunks to a small local service, and the service does all
 scanning and storage. A save or the Fabric plugin can still be used as an optional feed.
 
@@ -45,7 +45,7 @@ scanning and storage. A save or the Fabric plugin can still be used as an option
 
 1. Start the service (Python 3.10+, standard library only):
    ```powershell
-   cd topography-service
+   cd cartography-service
    python main.py --name my-world          # maps/my-world.db, no save needed
    # or: python main.py --world "C:\server\world"   (save feed; plugin optional)
    ```
@@ -66,11 +66,9 @@ scanning and storage. A save or the Fabric plugin can still be used as an option
 **On-demand commands:** `!topography`, `!area_composition`, `!landforms`, `!shoreline`,
 `!flatAreas`, `!bridgeSpan`, `!recall`, `!overview`. `$TOPOGRAPHY` is injected into the prompt (cap 1200
 characters) and `/route` backs `!goToCoordinates` for far targets. Routing is **on by default**
-(`topography_routing: false` turns it off); the natural-world navigation retest's verdict is **ship on** (with
-routing on and a model driving, Topo arrived in 18 of 18 trips against 17 of 18 for plain Mindcraft,
-with 0 deaths against 1, and went around the 124-block lake in 3 of 3 runs where plain Mindcraft swam
-straight across every time). Two router fixes preceded that run: the reroute guard applies only after
-a complete plan, and plain pathing is used only for a loaded target under 96 blocks.
+(`topography_routing: false` turns it off). In the long-route test (six routes, most about 1000 blocks, 10
+runs each, same model) the bot arrived on 60 of 60 runs against 21 of 60 for plain Mindcraft CE; results and
+charts are in the service README.
 
 **Long-range overview:** the perception window covers about 128 blocks each way. `!overview` answers
 "what is out there" over everything the bot has seen within a radius of 256..4096 blocks (default
@@ -92,8 +90,8 @@ save; without one it answers `unavailable`.
 also `CARTOGRAPHY_TOKEN`).
 `cartography_enabled: false` makes this branch behave as CE `develop`.
 
-**See:** `CONTRACT.md` in the umbrella repo for the HTTP interface, and `docs/PROBE_RELEASE.md`
-for the measured comparison against plain Mindcraft and vision.
+**See:** the service's `docs/CONTRACT.md` for the HTTP interface. This private branch also carries the probe
+harness (`probe/`); the public PR branch is `cartography` (off by default).
 
 ## Develop
 
