@@ -57,20 +57,20 @@ const truth = JSON.parse(readFileSync(path.join(here, 'truth.json'), 'utf8'));
 const WORLDS = {
     natural: {
         dir: path.resolve(arg('world', process.env.MC_TEST_WORLD_DIR || world.worlds?.natural?.dir
-            || 'C:/Users/milkucha/AppData/Local/Temp/opencode/seed-0')),
+            || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Cartography-data/worlds/seed-0')),
         level_type: world.worlds?.natural?.level_type || 'minecraft:normal',
         view_distance: world.worlds?.natural?.view_distance ?? 16,
     },
     long: {
         dir: path.resolve(arg('long-world', world.worlds?.long?.dir
-            || 'C:/Users/milkucha/AppData/Local/Temp/opencode/seed-6542604540806855638')),
+            || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Cartography-data/worlds/seed-6542604540806855638')),
         seed: world.worlds?.long?.seed || '6542604540806855638',
         level_type: world.worlds?.long?.level_type || 'minecraft:normal',
         view_distance: world.worlds?.long?.view_distance ?? 16,
     },
     flat: {
         dir: path.resolve(arg('flat-world', process.env.MC_TEST_FLAT_DIR || world.worlds?.flat?.dir
-            || 'C:/Users/milkucha/AppData/Local/Temp/opencode/flat-1')),
+            || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Cartography-data/worlds/flat-1')),
         level_type: world.worlds?.flat?.level_type || 'minecraft:flat',
         view_distance: world.worlds?.flat?.view_distance ?? 6,
     },

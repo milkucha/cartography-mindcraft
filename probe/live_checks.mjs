@@ -24,7 +24,7 @@ const SERVICE = process.env.CARTOGRAPHY_SERVICE
     || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Mindcraft-Topography/worktrees/service-stage1';
 const SERVICE_PORT = Number(arg('port', '8090'));
 const MINDSERVER_PORT = Number(arg('mindserver-port', '8081'));
-const FLAT_DIR = process.env.MC_TEST_FLAT_DIR || 'C:/Users/milkucha/AppData/Local/Temp/opencode/flat-1';
+const FLAT_DIR = process.env.MC_TEST_FLAT_DIR || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Cartography-data/worlds/flat-1';
 const ONLY = arg('only', 'all');
 const L4_SECONDS = Number(arg('l4-seconds', '240'));
 const world = JSON.parse(readFileSync(path.join(here, 'world.json'), 'utf8'));

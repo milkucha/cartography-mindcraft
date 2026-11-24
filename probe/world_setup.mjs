@@ -19,8 +19,8 @@ import mineflayer from 'mineflayer';
 import Vec3 from 'vec3';
 import { startServer } from './server.mjs';
 
-const NATURAL_DIR = process.env.MC_TEST_WORLD_DIR || 'C:/Users/milkucha/AppData/Local/Temp/opencode/seed-0';
-const FLAT_DIR = process.env.MC_TEST_FLAT_DIR || 'C:/Users/milkucha/AppData/Local/Temp/opencode/flat-1';
+const NATURAL_DIR = process.env.MC_TEST_WORLD_DIR || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Cartography-data/worlds/seed-0';
+const FLAT_DIR = process.env.MC_TEST_FLAT_DIR || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Cartography-data/worlds/flat-1';
 const SPAWN = { x: -26, y: 68, z: -2 };
 
 /** Water boxes, carved 3 deep (y=-63..-61) into the flat grass at y=-61. */

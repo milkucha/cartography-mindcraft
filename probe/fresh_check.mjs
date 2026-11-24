@@ -23,7 +23,7 @@ const arg = (name, fallback) => {
 };
 const MINDCRAFT = path.resolve(arg('mindcraft', path.join(here, '..')));
 const SERVICE = path.resolve(arg('service', 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Mindcraft-Topography/worktrees/fresh-service'));
-const SERVER_DIR = path.resolve(arg('world', process.env.MC_TEST_WORLD_DIR || 'C:/Users/milkucha/AppData/Local/Temp/opencode/seed-0'));
+const SERVER_DIR = path.resolve(arg('world', process.env.MC_TEST_WORLD_DIR || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Cartography-data/worlds/seed-0'));
 const PORT = Number(arg('port', '8090'));
 const NAME = `fresh-${Date.now()}`;
 const world = JSON.parse(readFileSync(path.join(here, 'world.json'), 'utf8'));

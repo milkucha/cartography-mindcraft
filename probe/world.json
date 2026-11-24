@@ -8,20 +8,20 @@
   },
   "worlds": {
     "natural": {
-      "dir": "C:/Users/milkucha/AppData/Local/Temp/opencode/seed-0",
+      "dir": "C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Cartography-data/worlds/seed-0",
       "level_type": "minecraft:normal",
       "view_distance": 16
     },
     "long": {
       "seed": "6542604540806855638",
-      "dir": "C:/Users/milkucha/AppData/Local/Temp/opencode/seed-6542604540806855638",
+      "dir": "C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Cartography-data/worlds/seed-6542604540806855638",
       "level_type": "minecraft:normal",
       "view_distance": 16,
       "difficulty": "peaceful",
       "day_cycle": "natural"
     },
     "flat": {
-      "dir": "C:/Users/milkucha/AppData/Local/Temp/opencode/flat-1",
+      "dir": "C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Cartography-data/worlds/flat-1",
       "level_type": "minecraft:flat",
       "view_distance": 6
     }

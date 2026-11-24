@@ -19,8 +19,8 @@ No jar is downloaded by the harness.
 
 | World | Directory | Level | Tasks |
 |---|---|---|---|
-| natural | `MC_TEST_WORLD_DIR` (default `%TEMP%\opencode\seed-0`) | default, seed 0 | N2, P1, P2, P3 |
-| flat | `MC_TEST_FLAT_DIR` (default `%TEMP%\opencode\flat-1`) | `minecraft:flat`, view-distance 6 | W1, W2, W3, P4 |
+| natural | `MC_TEST_WORLD_DIR` (default `MINECRAFT\Cartography-data\worlds\seed-0`) | default, seed 0 | N2, P1, P2, P3 |
+| flat | `MC_TEST_FLAT_DIR` (default `MINECRAFT\Cartography-data\worlds\flat-1`) | `minecraft:flat`, view-distance 6 | W1, W2, W3, P4 |
 
 The flat world makes the water cases exact: grass at y=-61 (a bot stands at
 y=-60), water carved 3 deep (y=-63..-61) in the boxes below, and the P4 hill
