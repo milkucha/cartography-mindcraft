@@ -47,6 +47,10 @@ const SERVICE = path.resolve(arg('service', process.env.CARTOGRAPHY_SERVICE || '
 const SERVICE_PORT = Number(arg('port', '8090'));
 const PROXY_PORT = Number(arg('proxy-port', '8099'));
 const MINDSERVER_PORT = Number(arg('mindserver-port', '8081'));
+// Minecraft server port (server.properties, controller, bot); a second lane needs its own.
+const MC_PORT = Number(arg('mc-port', '25565'));
+// Where the save-less (`--feed bot`) databases live; a second lane needs its own folder.
+const MAPS_DIR = arg('maps-dir', null) ? path.resolve(arg('maps-dir')) : null;
 const AGENTS = arg('agents', 'all');
 const NAV_VARIANTS = arg('nav-variants', null);
 const SHOWCASE = process.argv.includes('--showcase');
@@ -129,7 +133,7 @@ async function waitHealthy(port) {
 
 /** Remove the previous run's save-less databases (the seen ledger must not leak). */
 function clearProbeDbs() {
-    const dir = path.join(SERVICE, 'maps');
+    const dir = MAPS_DIR || path.join(SERVICE, 'maps');
     if (!existsSync(dir)) return;
     for (const name of readdirSync(dir)) {
         if (!name.startsWith('probe-')) continue;
@@ -143,6 +147,10 @@ async function startService(taskId, agentName, run) {
     const args = ['main.py', '--port', String(SERVICE_PORT)];
     if (FEED === 'bot') {
         args.push('--name', name);
+        if (MAPS_DIR) {
+            mkdirSync(MAPS_DIR, { recursive: true });
+            args.push('--db', path.join(MAPS_DIR, `${name}.db`));
+        }
     } else {
         const worldKey = world.tasks[taskId]?.world || 'natural';
         args.push('--world', path.join(WORLDS[worldKey].dir, 'world'));
@@ -204,7 +212,7 @@ function launchMindcraft(agentName, taskId, run) {
         MINDCRAFT_WORLD: `probe-${taskId}-${agentName}-${run}`,
         SETTINGS_JSON: JSON.stringify({
             host: '127.0.0.1',
-            port: 25565,
+            port: MC_PORT,
             minecraft_version: '1.20.1',
             mindserver_port: MINDSERVER_PORT,
             auto_open_ui: false,
@@ -466,7 +474,7 @@ async function runOnce(worldKey, taskId, agentName, run) {
     const mc = launchMindcraft(agentName, taskId, run);
     currentMc = mc;
     try {
-        controller = await join({ username: 'Probe' });
+        controller = await join({ username: 'Probe', port: MC_PORT });
         await waitForAgent(agentName, mc, start);
         if (task.look?.length) await preSee(agentName, task.look, start);
         if (agentName === 'Topo') await settleTopo(agentName, start);
@@ -554,7 +562,7 @@ async function runNavOnce(taskId, variant, agentName, run, task, navMap) {
     const mc = launchMindcraft(agentName, tag, run);
     currentMc = mc;
     try {
-        controller = await join({ username: 'Probe' });
+        controller = await join({ username: 'Probe', port: MC_PORT });
         await waitForAgent(agentName, mc, start);
         server.command(`gamemode survival ${agentName}`);
         server.command(`scoreboard players set ${agentName} deaths 0`);
@@ -640,6 +648,7 @@ async function runNav() {
     const config = WORLDS.natural;
     for (const agentName of agents) {
         server = await startServer(config.dir, {
+            port: MC_PORT,
             seed: world.seed, levelType: config.level_type, viewDistance: config.view_distance,
         });
         console.log(`server up: natural (${config.dir}); nav agent=${agentName} runs=${RUNS}`);
@@ -695,7 +704,7 @@ function prepareLongServer() {
 
 async function waitForPlayer(name) {
     const escaped = String(name).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    console.log(`waiting for player ${name} to join localhost:25565 (online-mode=false, 1.20.1)`);
+    console.log(`waiting for player ${name} to join localhost:${MC_PORT} (online-mode=false, 1.20.1)`);
     await waitFor(async () => !!(await server.query('list', new RegExp(`players online:.*\\b${escaped}\\b`), 3000)),
         3600000, `player ${name}`);
 }
@@ -815,7 +824,7 @@ async function runLongOnce(taskId, agentName, run, task, navMap, variant = 'cold
         }
     };
     try {
-        controller = await join({ username: 'Probe' });
+        controller = await join({ username: 'Probe', port: MC_PORT });
         await waitForAgent(agentName, mc, start);
         server.command(`gamemode survival ${agentName}`);
         server.command(`scoreboard players set ${agentName} deaths 0`);
@@ -955,6 +964,7 @@ async function runLong() {
     await proxy.listen();
     const config = WORLDS.long;
     const serverOptions = {
+        port: MC_PORT,
         seed: config.seed, levelType: config.level_type, viewDistance: config.view_distance,
         properties: { difficulty: SHOWCASE ? 'easy' : 'peaceful' },
     };
@@ -1034,6 +1044,7 @@ async function main() {
     for (const [worldKey, taskIds] of byWorld) {
         const config = WORLDS[worldKey];
         server = await startServer(config.dir, {
+            port: MC_PORT,
             seed: world.seed,
             levelType: config.level_type,
             viewDistance: config.view_distance,

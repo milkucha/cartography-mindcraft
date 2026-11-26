@@ -70,9 +70,10 @@ export function prepareServer(dir, {
             'gamemode=creative',
         ].join('\n') + '\n');
     }
-    if (properties) {
+    // The port is set on every start, so a copied server directory can run on another port.
+    {
         let text = readFileSync(propertiesFile, 'utf8');
-        for (const [key, value] of Object.entries(properties)) {
+        for (const [key, value] of Object.entries({ 'server-port': port, ...(properties || {}) })) {
             const line = new RegExp(`^${key}=.*$`, 'm');
             text = line.test(text) ? text.replace(line, `${key}=${value}`) : `${text.trimEnd()}\n${key}=${value}\n`;
         }

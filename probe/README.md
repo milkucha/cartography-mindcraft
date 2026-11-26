@@ -66,8 +66,11 @@ node probe/run.mjs --tasks P1 --agents Topo --runs 3 --variant farline-off
 ```
 
 Useful options: `--world` (natural dir), `--flat-world`, `--port`,
-`--proxy-port`, `--mindserver-port`, `--results <folder>` (dry runs use
-`--results dryrun`). Results go to `probe/results/<date>-<build>/`; every run is
+`--proxy-port`, `--mindserver-port`, `--mc-port` (Minecraft, default 25565),
+`--maps-dir` (folder for the bot-feed databases, default the service's `maps/`),
+`--results <folder>` (dry runs use `--results dryrun`). Two lanes in parallel need
+distinct values for all of these, their own world directories, and their own
+Mindcraft checkout (bot folders are `bots/<name>/`). Results go to `probe/results/<date>-<build>/`; every run is
 isolated: the service's `maps/probe-*.db*` are deleted, and both `--name` and
 `MINDCRAFT_WORLD` carry the task, agent and run.
 
