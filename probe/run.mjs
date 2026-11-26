@@ -210,6 +210,8 @@ function launchMindcraft(agentName, taskId, run) {
     const env = {
         ...process.env,
         MINDCRAFT_WORLD: `probe-${taskId}-${agentName}-${run}`,
+        // the bot talks to this run's service (a second lane runs its own on another port)
+        CARTOGRAPHY_SERVICE_URL: `http://127.0.0.1:${SERVICE_PORT}`,
         SETTINGS_JSON: JSON.stringify({
             host: '127.0.0.1',
             port: MC_PORT,
