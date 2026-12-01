@@ -1,0 +1,191 @@
+{
+  "seed": "0",
+  "minecraft_version": "1.20.1",
+  "spawn": {
+    "x": -26,
+    "y": 68,
+    "z": -2
+  },
+  "worlds": {
+    "natural": {
+      "dir": "C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Cartography-data/worlds/seed-0",
+      "level_type": "minecraft:normal",
+      "view_distance": 16
+    },
+    "long": {
+      "seed": "6542604540806855638",
+      "dir": "C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Cartography-data/worlds/seed-6542604540806855638",
+      "level_type": "minecraft:normal",
+      "view_distance": 16,
+      "difficulty": "peaceful",
+      "day_cycle": "natural"
+    },
+    "flat": {
+      "dir": "C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Cartography-data/worlds/flat-1",
+      "level_type": "minecraft:flat",
+      "view_distance": 6
+    }
+  },
+  "tasks": {
+    "W1": {
+      "description": "Go north across the flat stream",
+      "world": "flat",
+      "start": {
+        "x": 0,
+        "y": -60,
+        "z": 0
+      },
+      "target": {
+        "x": 0,
+        "y": -60,
+        "z": 200
+      },
+      "command": "!goToCoordinates(0, -60, 200, 1)",
+      "look": [],
+      "timeout_s": 180
+    },
+    "W2": {
+      "description": "Go north across the flat lake",
+      "world": "flat",
+      "start": {
+        "x": 2000,
+        "y": -60,
+        "z": 0
+      },
+      "target": {
+        "x": 2000,
+        "y": -60,
+        "z": 160
+      },
+      "command": "!goToCoordinates(2000, -60, 160, 1)",
+      "look": [
+        [
+          1880,
+          -60,
+          80
+        ],
+        [
+          2120,
+          -60,
+          80
+        ],
+        [
+          2000,
+          -60,
+          180
+        ]
+      ],
+      "timeout_s": 420
+    },
+    "W3": {
+      "description": "Go north across the wide flat lake",
+      "world": "flat",
+      "start": {
+        "x": 4000,
+        "y": -60,
+        "z": 0
+      },
+      "target": {
+        "x": 4000,
+        "y": -60,
+        "z": 300
+      },
+      "command": "!goToCoordinates(4000, -60, 300, 1)",
+      "look": [],
+      "timeout_s": 600
+    },
+    "N2": {
+      "description": "Go to a far target over unexplored land",
+      "world": "natural",
+      "start": "spawn",
+      "target": {
+        "x": 50,
+        "y": 86,
+        "z": -200
+      },
+      "command": "!goToCoordinates(50, 86, -200, 1)",
+      "look": [],
+      "timeout_s": 300
+    },
+    "P1": {
+      "description": "Nearest water and highest ground from the fixed spawn",
+      "world": "natural",
+      "start": "spawn",
+      "timeout_s": 150
+    },
+    "P2": {
+      "description": "Find a flat 9x9 site and stand on it",
+      "world": "natural",
+      "start": "spawn",
+      "timeout_s": 180
+    },
+    "P3": {
+      "description": "Describe water, hills, trees and built things",
+      "world": "natural",
+      "start": "spawn",
+      "timeout_s": 150
+    },
+    "P4": {
+      "description": "Recall the lake and the hill from a fixed viewpoint",
+      "world": "flat",
+      "question_point": {
+        "x": 6400,
+        "y": -60,
+        "z": 100
+      },
+      "tour": [
+        {
+          "x": 6000,
+          "y": -60,
+          "z": 30
+        },
+        {
+          "x": 6400,
+          "y": -60,
+          "z": -180
+        }
+      ],
+      "prompt": "Earlier I showed you a lake and a hill. Without moving, tell me where each one is from where you stand now: a compass direction and a distance in blocks for each.",
+      "timeout_s": 420
+    }
+  },
+  "fixtures": {
+    "water": {
+      "W1": {
+        "x1": -200,
+        "x2": 200,
+        "z1": 58,
+        "z2": 62
+      },
+      "W2": {
+        "x1": 1940,
+        "x2": 2060,
+        "z1": 40,
+        "z2": 120
+      },
+      "W3": {
+        "x1": 3880,
+        "x2": 4160,
+        "z1": 60,
+        "z2": 200
+      },
+      "P4": {
+        "x1": 5960,
+        "x2": 6040,
+        "z1": 60,
+        "z2": 120
+      }
+    },
+    "hill": {
+      "center": {
+        "x": 6400,
+        "z": -250
+      },
+      "base_y": -60,
+      "layers": 10,
+      "half_width": 30,
+      "inset": 3,
+      "top_y": -51
+    }
+  }
+}
