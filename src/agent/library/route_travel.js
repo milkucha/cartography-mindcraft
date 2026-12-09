@@ -14,6 +14,7 @@ import settings from '../settings.js';
 import { getServiceUrl, getDimension, isOverworld, serviceHeaders } from '../topography/service.js';
 import { actionContext, onActionCleanup } from '../action_context.js';
 import { toolResult } from '../tool_result.js';
+import { getNearbyPlayers, isChunkLoaded } from './world.js';
 
 // ---- tunables ----
 export const NEAR_DISTANCE = 96;          // blocks: with a y and a loaded target chunk, plain pathing is used below this
@@ -37,6 +38,7 @@ export const UNSTUCK_MOVE_AWAY = 3;       // blocks, as the unstuck mode moves
 export const UNSTUCK_MOVE_TIMEOUT_MS = 15000; // the unstuck mode's action timeout (0.25 min)
 export const UNSTUCK_HANDOVER_WAIT_MS = 1500;  // after handing back, let the unstuck mode take over (it ticks every 300 ms)
 const UNSTUCK_MODE = 'unstuck';
+// The default hand-back limits. The topography_handback setting changes them per trip (see handbackLimits).
 export const HANDBACK = {
     damageDrop: 2,                        // health points lost since the last check
     lowHealth: 8,
@@ -78,6 +80,31 @@ function cfg(agent, key, fallback) {
     return agent?.prompter?.profile?.[key] ?? settings[key] ?? fallback;
 }
 
+// Limits that are not a hand-back of their own: setting them off keeps the default.
+const ALWAYS_ON = new Set(['recentVisitMs', 'watchIntervalMs']);
+
+/**
+ * One trip's hand-back limits: HANDBACK with the `topography_handback` setting (profile first, then
+ * settings) laid over it. A number replaces the default; null or false turns off the hand-back that limit
+ * decides (for the night, any of its three; for a reroute, either of its two). Unknown keys and other
+ * values are ignored.
+ */
+export function handbackLimits(agent) {
+    const limits = { ...HANDBACK };
+    const given = cfg(agent, 'topography_handback', null);
+    if (!given || typeof given !== 'object') return limits;
+    for (const key of Object.keys(HANDBACK)) {
+        if (!Object.hasOwn(given, key)) continue;
+        const value = given[key];
+        if (value === null || value === false) {
+            if (!ALWAYS_ON.has(key)) limits[key] = null;
+        } else if (Number.isFinite(value)) {
+            limits[key] = value;
+        }
+    }
+    return limits;
+}
+
 export function routingEnabled(agent) {
     if (cfg(agent, 'cartography_enabled', false) === false) return false;
     return cfg(agent, 'topography_routing', true) !== false;
@@ -90,8 +117,7 @@ const round = n => Math.round(n);
 export function isFarTarget(bot, x, z) {
     const pos = bot?.entity?.position;
     if (!pos) return false;
-    const loaded = bot.world?.getColumn?.(Math.floor(x) >> 4, Math.floor(z) >> 4);
-    if (loaded !== undefined) return !loaded;
+    if (bot.world) return !isChunkLoaded(bot, x, z);
     return hdist(pos.x, pos.z, x, z) > FAR_FALLBACK_DISTANCE;
 }
 
@@ -108,11 +134,11 @@ export function shouldRoute(agent, target) {
     if (!pos || !Number.isFinite(target?.x) || !Number.isFinite(target?.z)) return no('no position or coords');
     if (hdist(pos.x, pos.z, target.x, target.z) < WAYPOINT_REACHED) return no('already there');
     if (target.y === null || target.y === undefined || !Number.isFinite(target.y)) return true;
-    const loaded = agent.bot?.world?.getColumn?.(Math.floor(target.x) >> 4, Math.floor(target.z) >> 4);
+    const loaded = isChunkLoaded(agent.bot, target.x, target.z);
     const dist = hdist(pos.x, pos.z, target.x, target.z);
     // a loaded target is plain-pathed only when it is near; a loaded but distant one still routes
-    const far = isFarTarget(agent.bot, target.x, target.z) || (Boolean(loaded) && dist >= NEAR_DISTANCE);
-    if (debug) console.log(`[route] shouldRoute=${far} target chunk (${Math.floor(target.x) >> 4},${Math.floor(target.z) >> 4}) loaded=${loaded === undefined ? 'undefined' : Boolean(loaded)} dist=${round(dist)}`);
+    const far = isFarTarget(agent.bot, target.x, target.z) || (loaded && dist >= NEAR_DISTANCE);
+    if (debug) console.log(`[route] shouldRoute=${far} target chunk (${Math.floor(target.x) >> 4},${Math.floor(target.z) >> 4}) loaded=${loaded} dist=${round(dist)}`);
     return far;
 }
 
@@ -178,14 +204,15 @@ export function setRouteDeps(overrides = {}) {
 class Trip {
     constructor(agent, target, closeness, label, deps) {
         this.agent = agent;
-        // stuck recovery (see below): recoveries so far, where the bot was stuck, whether this trip paused
-        // the unstuck mode, whether it handed stuck handling back to the mode, and a pending stuck spot
+        // stuck recovery (see below): recoveries so far, where the bot was stuck, whether this trip holds
+        // the stuck flag, whether it handed stuck handling back to the mode, and a pending stuck spot
         this.unstuck = { count: 0, spots: [], owned: false, handedBack: false, stuckAt: null };
         this.bot = agent.bot;
         this.target = target;
         this.closeness = closeness;
         this.label = label;
         this.deps = deps;
+        this.limits = handbackLimits(agent); // HANDBACK with this bot's overrides, fixed for the trip
         this.start = { x: this.bot.entity.position.x, z: this.bot.entity.position.z };
         this.startedAt = deps.now();
         this.legs = 0;
@@ -282,21 +309,23 @@ function recordBridge(trip, b) {
 }
 
 // ---- hand-back checks (cheap, synchronous unless noted) ----
+// A limit set to null is a hand-back turned off.
 function vitalsReason(trip) {
     const bot = trip.bot;
+    const limits = trip.limits;
     const health = bot.health;
     if (Number.isFinite(health)) {
-        if (Number.isFinite(trip.lastHealth) && trip.lastHealth - health >= HANDBACK.damageDrop) {
+        if (limits.damageDrop !== null && Number.isFinite(trip.lastHealth) && trip.lastHealth - health >= limits.damageDrop) {
             trip.lastHealth = health;
             return `you took damage (health ${round(health)}/20)`;
         }
         trip.lastHealth = Math.max(health, trip.lastHealth ?? health);
-        if (health <= HANDBACK.lowHealth && !trip.announced.has('low_health')) {
+        if (limits.lowHealth !== null && health <= limits.lowHealth && !trip.announced.has('low_health')) {
             trip.announced.add('low_health'); // once per trip, so a bot that cannot heal is not stuck in a loop
             return `your health is low (${round(health)}/20)`;
         }
     }
-    if (Number.isFinite(bot.food) && bot.food <= HANDBACK.lowFood && !trip.announced.has('low_food')) {
+    if (limits.lowFood !== null && Number.isFinite(bot.food) && bot.food <= limits.lowFood && !trip.announced.has('low_food')) {
         trip.announced.add('low_food');
         return `you are hungry (food ${round(bot.food)}/20)`;
     }
@@ -305,13 +334,14 @@ function vitalsReason(trip) {
 
 function playerReason(trip) {
     if (trip.chatted) { const who = trip.chatted; trip.chatted = null; return `${who} spoke to you`; }
+    if (trip.limits.playerNear === null) return null;
     const bot = trip.bot;
     const pos = bot.entity.position;
-    for (const [name, p] of Object.entries(bot.players ?? {})) {
-        if (name === bot.username || name === trip.agent.name) continue;
-        const e = p?.entity;
-        if (!e?.position || trip.announced.has(`player:${name}`)) continue;
-        if (hdist(pos.x, pos.z, e.position.x, e.position.z) <= HANDBACK.playerNear) {
+    // every player the bot can see, nearest first; the hand-back measures horizontal distance only
+    for (const e of getNearbyPlayers(bot, Infinity)) {
+        const name = e.username;
+        if (name === trip.agent.name || trip.announced.has(`player:${name}`)) continue;
+        if (hdist(pos.x, pos.z, e.position.x, e.position.z) <= trip.limits.playerNear) {
             trip.announced.add(`player:${name}`);
             return `${name} is nearby`;
         }
@@ -320,10 +350,11 @@ function playerReason(trip) {
 }
 
 function nightReason(trip, remaining) {
-    if (trip.announced.has('night')) return null;
+    const { nightStart, nightEnd, nightLongTrip } = trip.limits;
+    if (trip.announced.has('night') || nightStart === null || nightEnd === null || nightLongTrip === null) return null;
     const t = trip.bot.time?.timeOfDay;
-    const night = Number.isFinite(t) ? (t >= HANDBACK.nightStart && t < HANDBACK.nightEnd) : trip.bot.time?.isDay === false;
-    if (night && remaining >= HANDBACK.nightLongTrip) {
+    const night = Number.isFinite(t) ? (t >= nightStart && t < nightEnd) : trip.bot.time?.isDay === false;
+    if (night && remaining >= nightLongTrip) {
         trip.announced.add('night');
         return `night has fallen with about ${round(remaining)} blocks still to go`;
     }
@@ -332,10 +363,13 @@ function nightReason(trip, remaining) {
 
 async function placeReason(trip, pos) {
     const deps = trip.deps;
-    let places;
-    try { places = deps.nearbyPlaces(trip.agent, pos, HANDBACK.placeRadius) ?? []; } catch { places = []; }
+    const limits = trip.limits;
+    let places = [];
+    if (limits.placeRadius !== null) {
+        try { places = deps.nearbyPlaces(trip.agent, pos, limits.placeRadius) ?? []; } catch { places = []; }
+    }
     const now = deps.now();
-    const recent = p => p.lastVisitTs && now - p.lastVisitTs < HANDBACK.recentVisitMs;
+    const recent = p => p.lastVisitTs && now - p.lastVisitTs < limits.recentVisitMs;
     for (const p of places) {
         const key = `place:${p.name}`;
         if (trip.announced.has(key) || SILENT_PLACE.test(p.name)) continue;
@@ -344,7 +378,7 @@ async function placeReason(trip, pos) {
         return `you are entering ${p.name}, ${p.visited ? 'a known place you have not visited recently' : 'a place you have only heard of'}`;
     }
     let inside = null;
-    if (now - trip.lastSettlementCheck >= HANDBACK.settlementCheckMs) {
+    if (limits.settlementCheckMs !== null && now - trip.lastSettlementCheck >= limits.settlementCheckMs) {
         trip.lastSettlementCheck = now;
         try { inside = await deps.settlementInside(trip.agent, pos); } catch { inside = null; }
     }
@@ -424,23 +458,26 @@ function logTrip(trip, text) {
 /*
  * Mindcraft's `unstuck` mode (modes.js) fires when the action's ProgressTracker has seen no new block
  * cell for 20 s, moves the bot 3 blocks away as a separate action, and so cancels a routed trip. During a
- * routed trip the trip pauses the mode and does the same itself: it watches the same tracker with the
- * same threshold, moves away the same distance, and re-plans from there, in the same action. At most
- * MAX_UNSTUCK_RESUMES recoveries per trip; stuck again within UNSTUCK_REPEAT_RADIUS of an earlier stuck
- * spot, or past the cap, the trip unpauses the mode, which then fires as in stock Mindcraft (cancels the
- * trip and re-prompts the model). Other interruptions (`!stop`, other modes, death) are untouched.
+ * routed trip the trip sets `agent.actions.handlesStuck`, the signal that the running action handles its
+ * own stuck recovery, so the mode stands aside; the trip does the same itself: it watches the same tracker
+ * with the same threshold, moves away the same distance, and re-plans from there, in the same action. At
+ * most MAX_UNSTUCK_RESUMES recoveries per trip; stuck again within UNSTUCK_REPEAT_RADIUS of an earlier
+ * stuck spot, or past the cap, the trip clears the flag, and the mode then fires as in stock Mindcraft
+ * (cancels the trip and re-prompts the model). Other interruptions (`!stop`, other modes, death) are
+ * untouched.
  *
- * Pausing: only when the mode is on, and only by the trip that paused it. The pause is released by an
- * action cleanup (runs when the runtime aborts the action), in the trip's `finally` (end, hand-back,
- * error), and by the mode controller's unPauseAll on idle.
+ * The flag is set only when the mode is on, and holds the trip that set it, so only that trip clears it.
+ * It is cleared by an action cleanup (runs when the runtime aborts the action) and in the trip's
+ * `finally` (end, hand-back, error).
  */
-const unstuckOwners = new WeakMap();   // modes object -> the trip that paused `unstuck`
+function stuckModeOn(bot) {
+    try { return Boolean(bot.modes?.isOn?.(UNSTUCK_MODE)); } catch { return false; }   // no such mode: off
+}
 
-function pauseUnstuck(trip) {
-    const modes = trip.bot.modes;
-    if (!modes?.pause || !modes.isOn?.(UNSTUCK_MODE) || !trip.agent.actions?.progress) return;
-    modes.pause(UNSTUCK_MODE);
-    unstuckOwners.set(modes, trip);
+function claimUnstuck(trip) {
+    const actions = trip.agent.actions;
+    if (!actions?.progress || !stuckModeOn(trip.bot)) return;
+    actions.handlesStuck = trip;
     trip.unstuck.owned = true;
     trip.releaseCleanup = onActionCleanup(trip.bot, () => releaseUnstuck(trip));
 }
@@ -448,13 +485,11 @@ function pauseUnstuck(trip) {
 function releaseUnstuck(trip) {
     if (!trip.unstuck.owned) return;
     trip.unstuck.owned = false;
-    const modes = trip.bot.modes;
-    if (unstuckOwners.get(modes) !== trip) return;   // a newer trip owns the pause now
-    unstuckOwners.delete(modes);
-    try { modes.unpause(UNSTUCK_MODE); } catch (error) { console.warn('[route] unpause unstuck:', error?.message || error); }
+    const actions = trip.agent.actions;
+    if (actions.handlesStuck === trip) actions.handlesStuck = null;   // a newer trip may hold it now
 }
 
-/** Called by the leg watcher: observe like the paused mode would, and flag the trip when stuck. */
+/** Called by the leg watcher: observe like the mode would, and flag the trip when stuck. */
 function checkStuck(trip) {
     const u = trip.unstuck;
     if (!u.owned || u.stuckAt) return false;
@@ -534,7 +569,7 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
     const detachChat = () => { bot.removeListener?.('chat', onChat); bot.removeListener?.('whisper', onChat); };
 
     try {
-        pauseUnstuck(trip);
+        claimUnstuck(trip);
         for (let leg = 0; leg < MAX_LEGS; leg++) {
             if (interrupted(bot)) return handBack(trip, 'cancelled', 'interrupted', 'you were interrupted');
             const pos = bot.entity.position;
@@ -576,9 +611,11 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
 
             // substantial reroute: the new plan is much longer than what was left of the old one
             // (never while following a shore: the detour is the point)
-            if (!plan.shore && trip.lastPlanComplete && trip.lastPlanDistance !== null && Number.isFinite(plan.distance)) {
+            const { rerouteExtra, rerouteFactor } = trip.limits;
+            if (!plan.shore && rerouteExtra !== null && rerouteFactor !== null
+                && trip.lastPlanComplete && trip.lastPlanDistance !== null && Number.isFinite(plan.distance)) {
                 const expected = Math.max(0, trip.lastPlanDistance - trip.lastLegLength);
-                if (plan.distance > expected + HANDBACK.rerouteExtra && plan.distance > expected * HANDBACK.rerouteFactor) {
+                if (plan.distance > expected + rerouteExtra && plan.distance > expected * rerouteFactor) {
                     trip.lastPlanDistance = plan.distance;
                     return handBack(trip, 'partial', 'rerouted', `newly seen terrain forced a substantially longer route (now about ${plan.distance} blocks, expected about ${round(expected)})`);
                 }
@@ -781,8 +818,8 @@ export async function routedTravel(agent, target, { closeness = 2, label = null,
 }
 
 /**
- * While a leg runs, notice damage/low vitals quickly, and a stuck bot (in place of the paused unstuck
- * mode), and stop the pathfinder so control comes back promptly.
+ * While a leg runs, notice damage/low vitals quickly, and a stuck bot (in place of the unstuck mode,
+ * which stands aside), and stop the pathfinder so control comes back promptly.
  */
 function startWatcher(trip) {
     const bot = trip.bot;
@@ -804,7 +841,7 @@ function startWatcher(trip) {
         if (stop) {
             try { bot.pathfinder?.stop?.(); } catch { /* ignore */ }
         }
-    }, trip.deps.watchIntervalMs ?? HANDBACK.watchIntervalMs);
+    }, trip.deps.watchIntervalMs ?? trip.limits.watchIntervalMs);
     timer.unref?.();
     return () => clearInterval(timer);
 }
