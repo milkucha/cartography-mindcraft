@@ -21,7 +21,7 @@ const arg = (name, fallback = null) => {
 };
 const MINDCRAFT = path.resolve(arg('mindcraft', path.join(here, '..')));
 const SERVICE = process.env.CARTOGRAPHY_SERVICE
-    || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Mindcraft-Topography/worktrees/service-stage1';
+    || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/cartography/cartography-service';
 const SERVICE_PORT = Number(arg('port', '8090'));
 const MINDSERVER_PORT = Number(arg('mindserver-port', '8081'));
 const FLAT_DIR = process.env.MC_TEST_FLAT_DIR || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Cartography-data/worlds/flat-1';

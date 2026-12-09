@@ -22,7 +22,7 @@ const arg = (name, fallback) => {
     return i >= 0 ? process.argv[i + 1] : fallback;
 };
 const MINDCRAFT = path.resolve(arg('mindcraft', path.join(here, '..')));
-const SERVICE = path.resolve(arg('service', 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Mindcraft-Topography/worktrees/fresh-service'));
+const SERVICE = path.resolve(arg('service', 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/cartography/cartography-service'));
 const SERVER_DIR = path.resolve(arg('world', process.env.MC_TEST_WORLD_DIR || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Cartography-data/worlds/seed-0'));
 const PORT = Number(arg('port', '8090'));
 const NAME = `fresh-${Date.now()}`;

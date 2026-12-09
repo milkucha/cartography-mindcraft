@@ -19,7 +19,7 @@ import { Feed } from '../src/agent/topography/feed.js';
 
 const gunzipAsync = promisify(gunzip);
 const SERVICE = process.env.CARTOGRAPHY_SERVICE
-    || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Mindcraft-Topography/worktrees/service-stage1';
+    || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/cartography/cartography-service';
 const NATURAL_DIR = process.env.MC_TEST_WORLD_DIR || 'C:/Users/milkucha/Desktop/DEV/PROJECTS/MINECRAFT/Cartography-data/worlds/seed-0';
 const PORT = Number(process.env.SPIKE_PORT || '8090');
 const BOTS = ['SpikeA', 'SpikeB'];
